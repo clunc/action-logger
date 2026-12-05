@@ -285,9 +285,9 @@
 	}
 
 	.check-btn.done:active {
-		background: light-dark(#dc2626, var(--night-rose));
+		background: light-dark(#dc2626, var(--night-rose-tint));
 		border-color: light-dark(#b91c1c, var(--night-rose-line));
-		color: light-dark(white, var(--night-ink));
+		color: light-dark(white, var(--night-rose));
 	}
 
 	.check-btn.progress {

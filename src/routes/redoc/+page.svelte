@@ -28,17 +28,17 @@
 			redoc.init('/api/openapi', { theme: {
 				colors: {
 					responses: {
-						success: { color: 'light-dark(#1d8127, #9ae0b9)', backgroundColor: 'light-dark(rgba(29,129,39,.07), #20382f)' },
-						error: { color: 'light-dark(#d41f1c, #ffb2b9)', backgroundColor: 'light-dark(rgba(212,31,28,.07), #402b33)' }
+						success: { color: 'light-dark(#1d8127, #b5cea8)', backgroundColor: 'light-dark(rgba(29,129,39,.07), #2b342b)' },
+						error: { color: 'light-dark(#d41f1c, #f2a08c)', backgroundColor: 'light-dark(rgba(212,31,28,.07), #3b2e2b)' }
 					}
 				},
 				schema: {
-					requireLabelColor: 'light-dark(#d41f1c, #ffb2b9)',
-					nestedBackground: 'light-dark(#fafafa, #1c2735)'
+					requireLabelColor: 'light-dark(#d41f1c, #f2a08c)',
+					nestedBackground: 'light-dark(#fafafa, #252526)'
 				},
 				typography: {
-					links: { color: 'light-dark(#32329f, #a4ccff)', visited: 'light-dark(#32329f, #cfc4ff)', hover: 'light-dark(#25257f, #c9e2ff)' },
-					code: { color: 'light-dark(#e53935, #ffc0c5)', backgroundColor: 'light-dark(rgba(38,50,56,.05), #283545)' }
+					links: { color: 'light-dark(#32329f, #82b7da)', visited: 'light-dark(#32329f, #d1a1cc)', hover: 'light-dark(#25257f, #c9e2ff)' },
+					code: { color: 'light-dark(#e53935, #ce9178)', backgroundColor: 'light-dark(rgba(38,50,56,.05), #383838)' }
 				}
 			} }, document.getElementById('redoc-root'));
 		} catch (error) {

@@ -65,8 +65,8 @@ export let subtask: SubtaskEntry;
 	}
 
 	.log-btn {
-		background: light-dark(#007aff, var(--night-blue));
-		color: light-dark(white, var(--night-ink));
+		background: light-dark(#007aff, var(--night-action));
+		color: white;
 		border: none;
 		padding: 0 14px;
 		min-width: 64px;
@@ -90,12 +90,14 @@ export let subtask: SubtaskEntry;
 	}
 
 	.log-btn.undo-btn {
-		background: light-dark(#ff3b30, var(--night-rose));
+		color: light-dark(white, var(--night-rose));
+		background: light-dark(#ff3b30, var(--night-rose-tint));
 		box-shadow: 0 2px 4px rgba(0, 0, 0, 0.12);
 	}
 
 	.log-btn.undo-btn:active {
-		background: light-dark(#d32f2f, var(--night-rose-pressed));
+		color: light-dark(white, var(--night-rose));
+		background: light-dark(#d32f2f, var(--night-rose-hover));
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 	}
 

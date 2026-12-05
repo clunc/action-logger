@@ -1,12 +1,12 @@
 /* Swagger is bundled separately on each platform. Scope its palette to the selected mode. */
 [data-platform-theme="dark"] #swagger-ui {
-  --docs-page: #101720;
-  --docs-panel: #1c2735;
-  --docs-inset: #141e2a;
-  --docs-text: #e9eff6;
-  --docs-muted: #b6c4d5;
-  --docs-line: #53677d;
-  --docs-link: #a4ccff;
+  --docs-page: #1e1e1e;
+  --docs-panel: #252526;
+  --docs-inset: #303030;
+  --docs-text: #d4d4d4;
+  --docs-muted: #b0b0b0;
+  --docs-line: #797979;
+  --docs-link: #82b7da;
   color: var(--docs-text);
   background: var(--docs-page);
   color-scheme: dark;
@@ -21,19 +21,20 @@
 }
 [data-platform-theme="dark"] #swagger-ui :is(input,textarea,select,.btn,.models,.model-box,.opblock-tag,.modal-ux,.auth-container) { border-color: var(--docs-line); }
 [data-platform-theme="dark"] #swagger-ui :is(input,textarea,select) { background-color: var(--docs-inset); color: var(--docs-text); }
-[data-platform-theme="dark"] #swagger-ui .opblock { --method: #a4ccff; background: #192b3c; border-color: #52779a; }
-[data-platform-theme="dark"] #swagger-ui .opblock-post { --method: #9ae0b9; background: #1c302a; border-color: #57826a; }
-[data-platform-theme="dark"] #swagger-ui .opblock-put { --method: #ffd18d; background: #342d22; border-color: #8f754f; }
-[data-platform-theme="dark"] #swagger-ui .opblock-delete { --method: #ffb2b9; background: #372731; border-color: #90606b; }
-[data-platform-theme="dark"] #swagger-ui .opblock-patch { --method: #90ddd3; background: #1d3134; border-color: #598281; }
+[data-platform-theme="dark"] #swagger-ui .opblock { --method: #82b7da; background: #283033; border-color: #52779a; }
+[data-platform-theme="dark"] #swagger-ui .opblock-post { --method: #b5cea8; background: #2b342b; border-color: #57826a; }
+[data-platform-theme="dark"] #swagger-ui .opblock-put { --method: #d7ba7d; background: #373227; border-color: #8f754f; }
+[data-platform-theme="dark"] #swagger-ui .opblock-delete { --method: #f2a08c; background: #3b2e2b; border-color: #90606b; }
+[data-platform-theme="dark"] #swagger-ui .opblock-patch { --method: #79cbb8; background: #293632; border-color: #598281; }
 [data-platform-theme="dark"] #swagger-ui .opblock .opblock-summary { border-color: inherit; }
-[data-platform-theme="dark"] #swagger-ui .opblock .opblock-summary-method { background: var(--method); color: #101b2b; text-shadow: none; }
-[data-platform-theme="dark"] #swagger-ui .info .title small { background: #384b60; }
+[data-platform-theme="dark"] #swagger-ui .opblock .opblock-summary-method { background: var(--method); color: #1e1e1e; text-shadow: none; }
+[data-platform-theme="dark"] #swagger-ui .info .title small { background: #383838; }
 [data-platform-theme="dark"] #swagger-ui .info .title small.version-stamp { background: #2a503c; }
-[data-platform-theme="dark"] #swagger-ui .btn.authorize { color: #9ae0b9; border-color: #74ac8c; }
+[data-platform-theme="dark"] #swagger-ui .btn.authorize { color: #b5cea8; border-color: #74ac8c; }
 [data-platform-theme="dark"] #swagger-ui .btn.authorize svg { fill: currentColor; }
 [data-platform-theme="dark"] #swagger-ui :is(.opblock-control-arrow,.expand-operation,.models-control,.authorization__btn,.model-toggle,.json-schema-2020-12-accordion,.opblock-tag) svg { fill: var(--docs-muted); }
 [data-platform-theme="dark"] #swagger-ui .model-toggle:after { filter: invert(1); }
-[data-platform-theme="dark"] #swagger-ui :is(.parameter__name.required,.required) span { color: #ffb2b9; }
+[data-platform-theme="dark"] #swagger-ui :is(.parameter__name.required,.required) span { color: #f2a08c; }
 [data-platform-theme="dark"] #swagger-ui :focus-visible { outline: 2px solid var(--docs-link); outline-offset: 2px; }
-[data-platform-theme="dark"] #swagger-ui .response-control-media-type__accept-message { color: #9ae0b9; }
+[data-platform-theme="dark"] #swagger-ui .json-schema-2020-12-accordion { background-color: var(--docs-inset); color: var(--docs-text); }
+[data-platform-theme="dark"] #swagger-ui .response-control-media-type__accept-message { color: #b5cea8; }

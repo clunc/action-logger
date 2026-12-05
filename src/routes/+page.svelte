@@ -1152,8 +1152,8 @@
 
 	.primary-btn {
 		border: none;
-		background: light-dark(#2563eb, var(--night-blue));
-		color: light-dark(white, var(--night-ink));
+		background: light-dark(#2563eb, var(--night-action));
+		color: white;
 		padding: 10px 14px;
 		border-radius: 10px;
 		font-weight: 700;
@@ -1184,9 +1184,9 @@
 		align-items: center;
 		justify-content: center;
 		gap: 10px;
-		background: linear-gradient(90deg, light-dark(#2563eb, var(--night-blue)), light-dark(#1d4ed8, var(--night-blue-pressed)));
+		background: linear-gradient(90deg, light-dark(#2563eb, var(--night-action)), light-dark(#1d4ed8, var(--night-blue-pressed)));
 		border: 1px solid light-dark(#1d4ed8, var(--night-blue-line));
-		color: light-dark(white, var(--night-ink));
+		color: white;
 		border-radius: 999px;
 		padding: 12px 16px;
 		box-shadow: 0 6px 16px light-dark(rgba(37, 99, 235, 0.35), rgb(4 10 18 / 32%));
@@ -1373,8 +1373,8 @@
 	}
 
 	.chip.on {
-		background: light-dark(#2563eb, var(--night-blue));
-		color: light-dark(white, var(--night-ink));
+		background: light-dark(#2563eb, var(--night-action));
+		color: white;
 		border-color: light-dark(#1d4ed8, var(--night-blue-line));
 	}
 

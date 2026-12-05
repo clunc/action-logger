@@ -66,5 +66,5 @@
 	form { display: grid; gap: 12px; padding: 0 16px 16px; }
 	.field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
 	select, input, button { font: inherit; padding: 8px; border: 1px solid light-dark(#aebaca, var(--night-control-line)); border-radius: 8px; min-height: 44px; min-width: 0; width: 100%; }
-	button { color: light-dark(white, var(--night-ink)); border: 0; background: light-dark(#205daa, var(--night-blue)); font-weight: 650; cursor: pointer; }
+	button { color: white; border: 0; background: light-dark(#205daa, var(--night-action)); font-weight: 650; cursor: pointer; }
 </style>
