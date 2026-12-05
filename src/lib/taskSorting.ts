@@ -14,9 +14,10 @@ export function sortTemplatesByOverdue(
 	ready: boolean,
 	isOverdue: OverdueChecker
 ): TaskTemplate[] {
+	const overdue = new Set(items.filter(task => isOverdue(task, history, ready)));
 	return [...items].sort((a, b) => {
-		const aOverdue = isOverdue(a, history, ready);
-		const bOverdue = isOverdue(b, history, ready);
+		const aOverdue = overdue.has(a);
+		const bOverdue = overdue.has(b);
 		if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
 
 		const aPri = priorityValue(a);

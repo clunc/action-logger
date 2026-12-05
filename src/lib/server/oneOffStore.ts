@@ -1,69 +1,28 @@
+import { todayIsoString } from '$lib/date';
 import { promises as fs } from 'fs';
 import path from 'path';
 import type { OneOffTask, OneOffTaskTemplate, TaskCategory } from '$lib/types';
 import { DEFAULT_DATA_DIR, FALLBACK_DATA_DIR } from '$lib/env';
 const JSON_FILE = path.join(FALLBACK_DATA_DIR, 'one_offs.json');
 
-let Database: any = null;
-	let sqliteLoadError: unknown = null;
+let sqliteAvailable = false;
+let sqliteLoadError: unknown = null;
+const driver = import('better-sqlite3').then(({default: Database}) => {
+	const probe = new Database(':memory:');
+	probe.close();
+	sqliteAvailable = true;
+	return Database;
+}).catch(error => { sqliteLoadError = error; return null; });
 
-(async () => {
-	try {
-		const mod = await import('better-sqlite3');
-		Database = (mod as any).default ?? mod;
-	} catch (error) {
-		sqliteLoadError = error;
-		console.error('oneOffStore: better-sqlite3 unavailable, using JSON store', error);
-	}
-})();
-
-function getDataPaths() {
-	const baseDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : DEFAULT_DATA_DIR;
-	return {
-		dir: baseDir,
-		dbFile: path.join(baseDir, 'actions.db'),
-		legacyDbFile: path.join(baseDir, 'stretch.db')
-	};
-}
-
-async function ensureDbFile() {
-	const primary = getDataPaths();
-	try {
-		await fs.mkdir(primary.dir, { recursive: true });
-		const targetFile = await fs
-			.access(primary.legacyDbFile)
-			.then(() => primary.legacyDbFile)
-			.catch(async () => {
-				await fs.access(primary.dbFile).catch(async () => {
-					await fs.writeFile(primary.dbFile, '');
-				});
-				return primary.dbFile;
-			});
-		return { dir: primary.dir, dbFile: targetFile };
-	} catch (error) {
-		console.error('oneOffStore: primary data dir failed, using fallback', error);
-		const fallbackLegacy = path.join(FALLBACK_DATA_DIR, 'stretch.db');
-		const fallback = { dir: FALLBACK_DATA_DIR, dbFile: path.join(FALLBACK_DATA_DIR, 'actions.db') };
-		await fs.mkdir(fallback.dir, { recursive: true });
-		const targetFile = await fs
-			.access(fallbackLegacy)
-			.then(() => fallbackLegacy)
-			.catch(async () => {
-				await fs.access(fallback.dbFile).catch(async () => {
-					await fs.writeFile(fallback.dbFile, '');
-				});
-				return fallback.dbFile;
-			});
-		return { dir: fallback.dir, dbFile: targetFile };
-	}
-}
-
-function initDb(dbFile: string) {
-	if (!Database) {
-		throw new Error('Database driver not loaded');
-	}
-
-	const db = new Database(dbFile);
+async function openDb() {
+	const Database = await driver;
+	if (!Database) return null;
+	let dir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : DEFAULT_DATA_DIR;
+	try { await fs.mkdir(dir, {recursive: true}); }
+	catch { dir = FALLBACK_DATA_DIR; await fs.mkdir(dir, {recursive: true}); }
+	const legacy = path.join(dir, 'stretch.db');
+	const file = await fs.access(legacy).then(() => legacy, () => path.join(dir, 'actions.db'));
+	const db = new Database(file);
 	db.pragma('journal_mode = WAL');
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS one_offs (
@@ -84,24 +43,25 @@ function initDb(dbFile: string) {
 }
 
 async function readJson(): Promise<OneOffTask[]> {
-	try {
-		await fs.mkdir(FALLBACK_DATA_DIR, { recursive: true });
-		const raw = await fs.readFile(JSON_FILE, 'utf8').catch(() => '[]');
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? (parsed as OneOffTask[]) : [];
-	} catch (error) {
-		console.error('oneOffStore: JSON read failed', error);
-		return [];
+	try { return JSON.parse(await fs.readFile(JSON_FILE, 'utf8')); }
+	catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+		throw error;
 	}
 }
 
-async function writeJson(entries: OneOffTask[]) {
-	try {
-		await fs.mkdir(FALLBACK_DATA_DIR, { recursive: true });
-		await fs.writeFile(JSON_FILE, JSON.stringify(entries, null, 2), 'utf8');
-	} catch (error) {
-		console.error('oneOffStore: JSON write failed', error);
-	}
+let pending: Promise<void> = Promise.resolve();
+function editJson<T>(edit: (tasks: OneOffTask[]) => T | Promise<T>): Promise<T> {
+	const result = pending.then(async () => {
+		const tasks = await readJson();
+		await fs.mkdir(FALLBACK_DATA_DIR, {recursive: true});
+		const value = await edit(tasks);
+		await fs.writeFile(JSON_FILE + '.tmp', JSON.stringify(tasks));
+		await fs.rename(JSON_FILE + '.tmp', JSON_FILE);
+		return value;
+	});
+	pending = result.then(() => {}, () => {});
+	return result;
 }
 
 function assertTaskCategory(value: unknown, label: string): TaskCategory {
@@ -114,14 +74,14 @@ function assertDate(value: unknown, label: string): string {
 		throw new Error(`${label} must be a YYYY-MM-DD string`);
 	}
 	const trimmed = value.trim();
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed) || !Number.isFinite(Date.parse(trimmed)) || new Date(trimmed).toISOString().slice(0, 10) !== trimmed) {
 		throw new Error(`${label} must be in YYYY-MM-DD format`);
 	}
 	return trimmed;
 }
 
 function normalizeOneOff(input: Partial<OneOffTaskTemplate>, label: string): OneOffTaskTemplate {
-	const { title, type, pipeline, pillar, scheduled_for, time_block, priority, context, notes } = input;
+	const { title, type = 'operational', pipeline = 'inbox', pillar = 'unassigned', scheduled_for = todayIsoString(), time_block, priority, context, notes } = input;
 
 	if (typeof title !== 'string' || !title.trim()) {
 		throw new Error(`${label}: title is required`);
@@ -137,7 +97,7 @@ function normalizeOneOff(input: Partial<OneOffTaskTemplate>, label: string): One
 	const scheduledFor = assertDate(scheduled_for, `${label}: scheduled_for`);
 
 	let priorityNum: number | undefined;
-	if (priority !== undefined) {
+	if (priority != null) {
 		const parsed = Number(priority);
 		if (!Number.isInteger(parsed) || parsed < 0) {
 			throw new Error(`${label}: priority must be a non-negative integer`);
@@ -159,120 +119,87 @@ function normalizeOneOff(input: Partial<OneOffTaskTemplate>, label: string): One
 }
 
 export async function listOneOffs(date?: string): Promise<OneOffTask[]> {
-	if (!Database) {
-		const all = await readJson();
-		return date ? all.filter((entry) => entry.scheduled_for === date) : all;
+	const db = await openDb();
+	if (!db) {
+		await pending;
+		const tasks = await readJson();
+		return date ? tasks.filter(t => t.scheduled_for === date) : tasks;
 	}
-
 	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
-		const rows = db
-			.prepare(
-				`SELECT id, title, type, pipeline, pillar, scheduled_for, time_block, priority, context, notes, created_at
-				 FROM one_offs
-				 ${date ? 'WHERE scheduled_for = @date' : ''}
-				 ORDER BY scheduled_for ASC, priority DESC, created_at ASC`
-			)
-			.all(date ? { date } : {});
-		db.close();
-		return rows as OneOffTask[];
-	} catch (error) {
-		console.error('oneOffStore: failed to read one-offs', error);
-		const all = await readJson();
-		return date ? all.filter((entry) => entry.scheduled_for === date) : all;
-	}
+		return db.prepare(`SELECT * FROM one_offs ${date ? 'WHERE scheduled_for = @date' : ''}
+			ORDER BY scheduled_for, priority DESC, created_at`).all(date ? {date} : {}) as OneOffTask[];
+	} finally { db.close(); }
 }
 
 export async function createOneOff(input: Partial<OneOffTaskTemplate>): Promise<OneOffTask> {
-	const normalized = normalizeOneOff(input, 'One-off');
-
-	if (!Database) {
-		const all = await readJson();
-		const id = all.length ? Math.max(...all.map((t) => t.id ?? 0)) + 1 : 1;
-		const created_at = new Date().toISOString();
-		const record: OneOffTask = { ...normalized, id, created_at };
-		await writeJson([record, ...all]);
-		return record;
-	}
-
+	const task = normalizeOneOff(input, 'One-off');
+	const db = await openDb();
+	if (!db) return editJson(async tasks => {
+		// Reserve IDs across deletions so a new task never inherits old history.
+		const sequence = JSON_FILE + '.sequence';
+		const raw = await fs.readFile(sequence, 'utf8').catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== 'ENOENT') throw error;
+			return '0';
+		});
+		const id = Math.max(Number(raw), 0, ...tasks.map(t => t.id)) + 1;
+		await fs.writeFile(sequence + '.tmp', String(id));
+		await fs.rename(sequence + '.tmp', sequence);
+		const row = {...task, id, created_at: new Date().toISOString()};
+		tasks.push(row);
+		return row;
+	});
 	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
-		const stmt = db.prepare(`
-			INSERT INTO one_offs (title, type, pipeline, pillar, scheduled_for, time_block, priority, context, notes)
-			VALUES (@title, @type, @pipeline, @pillar, @scheduled_for, @time_block, @priority, @context, @notes)
-		`);
-		const result = stmt.run(normalized);
-		const row = db
-			.prepare(
-				`SELECT id, title, type, pipeline, pillar, scheduled_for, time_block, priority, context, notes, created_at
-				 FROM one_offs WHERE id = ?`
-			)
-			.get(result.lastInsertRowid);
-		db.close();
-		return row as OneOffTask;
-	} catch (error) {
-		console.error('oneOffStore: failed to create one-off', error);
-		const all = await readJson();
-		const id = all.length ? Math.max(...all.map((t) => t.id ?? 0)) + 1 : 1;
-		const created_at = new Date().toISOString();
-		const record: OneOffTask = { ...normalized, id, created_at };
-		await writeJson([record, ...all]);
-		return record;
-	}
+		const result = db.prepare(`INSERT INTO one_offs (title,type,pipeline,pillar,scheduled_for,time_block,priority,context,notes)
+			VALUES (@title,@type,@pipeline,@pillar,@scheduled_for,@time_block,@priority,@context,@notes)`).run(task);
+		return db.prepare('SELECT * FROM one_offs WHERE id = ?').get(result.lastInsertRowid) as OneOffTask;
+	} finally { db.close(); }
 }
 
-export function getOneOffBackendStatus() {
-	return {
-		sqliteAvailable: Boolean(Database),
-		sqliteLoadError
+export class TaskEditConflict extends Error {}
+export async function editOneOff(previous: OneOffTask, input: Partial<OneOffTaskTemplate>) {
+	const task = normalizeOneOff(input, 'One-off');
+	const id = previous.id;
+	const check = (current?: OneOffTask) => {
+		if (!current) throw new TaskEditConflict('This task was removed.');
+		const fields = Object.keys(task) as (keyof OneOffTaskTemplate)[];
+		if (!fields.every(key => (current[key] ?? null) === (previous[key] ?? null))) {
+			if (fields.every(key => (current[key] ?? null) === (task[key] ?? null))) return;
+			throw new TaskEditConflict('This task changed. Reopen its details to edit the latest version.');
+		}
 	};
+	const db = await openDb();
+	if (!db) return editJson(tasks => {
+		const i = tasks.findIndex(t => t.id === id);
+		check(tasks[i]);
+		return tasks[i] = { ...tasks[i], ...task };
+	});
+	try {
+		return db.transaction(() => {
+			const get = db.prepare('SELECT * FROM one_offs WHERE id = ?');
+			check(get.get(id) as OneOffTask | undefined);
+			db.prepare(`UPDATE one_offs SET title=@title,type=@type,pipeline=@pipeline,pillar=@pillar,
+				scheduled_for=@scheduled_for,time_block=@time_block,priority=@priority,context=@context,notes=@notes WHERE id=@id`).run({...task,id});
+			return get.get(id) as OneOffTask;
+		}).immediate();
+	} finally { db.close(); }
 }
 
-export async function deleteOneOffById(id: number): Promise<number> {
+export function getOneOffBackendStatus() { return {sqliteAvailable, sqliteLoadError}; }
+
+export async function deleteOneOffById(id: number) {
 	if (!Number.isInteger(id) || id <= 0) throw new Error('Invalid id');
-
-	if (!Database) {
-		const all = await readJson();
-		const filtered = all.filter((entry) => entry.id !== id);
-		await writeJson(filtered);
-		return all.length - filtered.length;
-	}
-
-	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
-		const stmt = db.prepare(`DELETE FROM one_offs WHERE id = ?`);
-		const result = stmt.run(id);
-		db.close();
-		return result.changes ?? 0;
-	} catch (error) {
-		console.error('oneOffStore: failed to delete one-off', error);
-		const all = await readJson();
-		const filtered = all.filter((entry) => entry.id !== id);
-		await writeJson(filtered);
-		return all.length - filtered.length;
-	}
+	const db = await openDb();
+	if (!db) return editJson(tasks => {
+		const i = tasks.findIndex(t => t.id === id);
+		return i < 0 ? 0 : tasks.splice(i, 1).length;
+	});
+	try { return db.prepare('DELETE FROM one_offs WHERE id = ?').run(id).changes; }
+	finally { db.close(); }
 }
 
-export async function deleteAllOneOffs(): Promise<number> {
-	if (!Database) {
-		const existing = await readJson();
-		await writeJson([]);
-		return existing.length;
-	}
-
-	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
-		const result = db.prepare(`DELETE FROM one_offs`).run();
-		db.close();
-		return result.changes ?? 0;
-	} catch (error) {
-		console.error('oneOffStore: failed to delete all one-offs', error);
-		const existing = await readJson();
-		await writeJson([]);
-		return existing.length;
-	}
+export async function deleteAllOneOffs() {
+	const db = await openDb();
+	if (!db) return editJson(tasks => tasks.splice(0).length);
+	try { return db.prepare('DELETE FROM one_offs').run().changes; }
+	finally { db.close(); }
 }

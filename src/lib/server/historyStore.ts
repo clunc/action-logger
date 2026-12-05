@@ -152,8 +152,23 @@ export async function updateHistory(edit: Edit): Promise<HistoryEntry[]> {
 	} finally { db.close(); }
 }
 
-export const appendHistory = (entries: HistoryEntry[]) =>
-	updateHistory(history => [...entries.map(normalize), ...history]);
+function assertOneOffDay(history: HistoryEntry[], entry: HistoryEntry) {
+	if (entry.isExtra || entry.status === 'scheduled' || !/^oneoff-\d+$/.test(entry.taskId ?? '')) return;
+	const other = history.find(h => !h.isExtra && h.status !== 'scheduled' && h.taskId === entry.taskId &&
+		h.subtaskNumber === entry.subtaskNumber && entryDay(h) !== entryDay(entry));
+	if (other) throw new HistoryConflict(`This one-off already has an entry on ${entryDay(other)}. Open that day to correct it.`);
+}
+
+export const appendHistory = (entries: HistoryEntry[]) => updateHistory(history => {
+	const added: HistoryEntry[] = [];
+	for (const item of entries) {
+		const entry = normalize(item);
+		assertOneOffDay(history, entry);
+		assertOneOffDay(added, entry);
+		added.push(entry);
+	}
+	return [...added, ...history];
+});
 
 export const replaceHistory = (entries: HistoryEntry[]) => updateHistory(() => entries.map(normalize));
 
@@ -163,9 +178,10 @@ export class HistoryConflict extends Error {}
 export function saveAction(entry: HistoryEntry, previousTimestamp: string | null) {
 	return updateHistory(history => {
 		entry = normalize(entry);
+		assertOneOffDay(history, entry);
 		const sameSlot = (h: HistoryEntry) => entryDay(h) === entryDay(entry) &&
-			h.subtaskNumber === entry.subtaskNumber && h.task === entry.task &&
-			(h.taskId === entry.taskId || (!h.taskId && h.timestamp === previousTimestamp));
+			h.subtaskNumber === entry.subtaskNumber &&
+			(h.taskId ? h.taskId === entry.taskId : h.task === entry.task && h.timestamp === previousTimestamp);
 		const slot = history.filter(sameSlot);
 		const duplicate = slot.some(h => h.status === entry.status && Boolean(h.isExtra) === Boolean(entry.isExtra) &&
 			(h.recordedAt ?? h.timestamp) === (entry.recordedAt ?? entry.timestamp));
@@ -183,6 +199,31 @@ export function saveAction(entry: HistoryEntry, previousTimestamp: string | null
 			while (taken.has(entry.timestamp)) entry.timestamp = new Date(Date.parse(entry.timestamp) + 1).toISOString();
 		}
 		return [entry, ...retained];
+	});
+}
+
+export function moveCompletion(source: HistoryEntry, day: string, timestamp: string) {
+	return updateHistory(history => {
+		const sameTask = (h: HistoryEntry) => (source.taskId ? h.taskId === source.taskId : !h.taskId && h.task === source.task) &&
+			h.subtaskNumber === source.subtaskNumber;
+		const sameEvent = (h: HistoryEntry) => sameTask(h) && h.status === 'done' &&
+			Boolean(h.isExtra) === Boolean(source.isExtra) && h.durationSeconds === source.durationSeconds &&
+			(h.recordedAt ?? h.timestamp) === (source.recordedAt ?? source.timestamp);
+		const original = history.find(h => sameEvent(h) && entryDay(h) === entryDay(source) && h.timestamp === source.timestamp);
+		if (!original) {
+			if (history.some(h => sameEvent(h) && entryDay(h) === day && h.timestamp === timestamp)) return history;
+			throw new HistoryConflict('This completion changed. Refresh its history and try again.');
+		}
+		if (entryDay(original) === day) return history;
+		const target = { ...original, timestamp, occurrenceDate: day, recordedAt: original.recordedAt ?? original.timestamp };
+		const retained = history.filter(h => h !== original);
+		assertOneOffDay(retained, target);
+		const inSlot = (h: HistoryEntry) => sameTask(h) && entryDay(h) === day && !h.isExtra;
+		if ((!target.isExtra && retained.some(h => inSlot(h) && h.status !== 'scheduled')) ||
+			retained.some(h => sameTask(h) && h.timestamp === timestamp && (h.isExtra || target.isExtra))) {
+			throw new HistoryConflict('There is already an entry in that slot. Choose a different day.');
+		}
+		return [target, ...retained.filter(h => target.isExtra || !inSlot(h) || h.status !== 'scheduled')];
 	});
 }
 

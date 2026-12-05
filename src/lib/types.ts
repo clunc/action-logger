@@ -20,6 +20,7 @@ export type SubtaskEntry = {
 };
 
 export type SessionTask = {
+	archived?: boolean;
 	name: string;
 	id?: string;
 	pipeline?: string;

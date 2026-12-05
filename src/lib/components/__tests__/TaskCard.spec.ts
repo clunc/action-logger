@@ -43,7 +43,7 @@ describe('TaskCard', () => {
 
 	it('shows pin icon for one-offs and loop for recurring', () => {
 		const oneOff = render(TaskCard, baseTask({ isOneOff: true }));
-		expect(oneOff.getByLabelText('Recurring task').textContent).toContain('📌');
+		expect(oneOff.getByLabelText('One-off task').textContent).toContain('📌');
 		cleanup();
 
 		const recurring = render(TaskCard, baseTask({ isOneOff: false }));

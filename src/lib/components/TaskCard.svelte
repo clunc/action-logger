@@ -9,6 +9,10 @@
 	export let recurrenceLabel: string = 'Daily';
 	export let pillarLabel: string | undefined = undefined;
 	export let pillarEmoji: string | undefined = undefined;
+	export let disabled = false;
+	export let onEdit: (() => void) | null = null;
+	export let blockedDay: string | undefined = undefined;
+	export let onViewDay: (day: string) => void = () => {};
 	export let onDelete: (() => void) | null = null;
 	export let onSkipSubtask: (taskIdx: number, subtaskIdx: number) => void;
 	export let showSkip: boolean = false;
@@ -17,7 +21,7 @@
 
 	$: isPicked = task.subtasks.some((subtask) => subtask.completed);
 	$: hasInProgress = task.subtasks.some((subtask) => subtask.status === 'in-progress');
-	$: recurrenceIcon = isOneOff ? '📌' : '🔁';
+	$: recurrenceIcon = task.archived ? '·' : isOneOff ? '📌' : '🔁';
 </script>
 
 <section class={`card ${isPicked ? 'picked' : ''} ${hasInProgress ? 'in-progress' : ''}`}>
@@ -30,17 +34,18 @@
 						Overdue
 					</div>
 				{/if}
-				<div class="recurrence-pill" aria-label="Recurring task">
+				<div class="recurrence-pill" aria-label={task.archived ? 'Removed task' : isOneOff ? 'One-off task' : 'Recurring task'}>
 					<span class="pill-icon">{recurrenceIcon}</span>
 					{recurrenceLabel}
 				</div>
+				{#if onEdit}<button class="delete-pill" type="button" on:click={onEdit}>Edit task</button>{/if}
 				{#if onDelete}
 					<button class="delete-pill" type="button" on:click={onDelete} aria-label="Delete task">
 						<span aria-hidden="true">✕</span> Remove
 					</button>
 				{/if}
 			</div>
-			{#if pillarLabel}
+			{#if pillarLabel && pillarLabel.toLowerCase() !== 'unassigned'}
 				<div class="pillar-pill" aria-label="Pillar">
 					{#if pillarEmoji}
 						<span class="pill-icon">{pillarEmoji}</span>
@@ -52,53 +57,60 @@
 		<div class="card-row bottom">
 			<div class="title-text">{task.name}</div>
 			<div class="card-actions">
-				{#each task.subtasks as subtask, subtaskIdx}
-					<div class="subtask-actions">
-						<button
-							class={`play-btn ${subtask.status === 'in-progress' ? 'active' : ''}`}
-							aria-label={subtask.status === 'in-progress' ? 'Action in progress' : 'Start timer'}
-							on:click={() => onStartSubtask(taskIdx, subtaskIdx)}
-							type="button"
-							disabled={subtask.status === 'in-progress' || subtask.status === 'done' || subtask.status === 'skipped'}
-						>
-							<span class="btn-icon">{subtask.status === 'in-progress' ? '⏱' : '▶'}</span>
-						</button>
-						<button
-							class={`check-btn ${subtask.status === 'done' ? 'done' : ''} ${subtask.status === 'skipped' ? 'skipped' : ''} ${subtask.status === 'in-progress' ? 'progress' : ''}`}
-							aria-label={subtask.status === 'done'
-								? 'Undo action'
-								: subtask.status === 'in-progress'
-									? 'Complete action'
-									: 'Mark done'}
-							on:click={() =>
-								subtask.status === 'done'
-									? onUndoSubtask(taskIdx, subtaskIdx)
-									: onCompleteSubtask(taskIdx, subtaskIdx, 'done')}
-							type="button"
-						>
-							<span class="btn-icon">{subtask.status === 'done' ? '✕' : '✓'}</span>
-						</button>
-						{#if showSkip || subtask.status === 'skipped'}
-							<button
-								class={`skip-btn ${subtask.status === 'skipped' ? 'on' : ''}`}
-								type="button"
-								aria-label={subtask.status === 'skipped' ? 'Undo skip' : 'Skip action'}
-								on:click={() =>
-									subtask.status === 'skipped'
-										? onUndoSubtask(taskIdx, subtaskIdx)
-										: onSkipSubtask(taskIdx, subtaskIdx)}
-							>
-								{subtask.status === 'skipped' ? '↺' : '⇥'}
-							</button>
-						{/if}
-					</div>
-				{/each}
+				{#if blockedDay}
+					<button class="delete-pill" type="button" on:click={() => blockedDay && onViewDay(blockedDay)}>View entry · {blockedDay}</button>
+				{:else}
+					{#each task.subtasks as subtask}
+						{@const idx = subtask.subtaskNumber - 1}
+						{@const multi = (task.subtaskLabels?.length ?? 0) > 1 || idx > 0}
+						{@const label = task.subtaskLabels?.[idx] || (multi ? 'Step ' + subtask.subtaskNumber : '')}
+						<div class="step" role="group" aria-label={label || task.name}>
+							{#if label}<span class="step-name">{label}</span>{/if}
+							<div class="subtask-actions">
+								{#if subtask.status === 'done'}
+									<button {disabled} type="button" class="check-btn done" aria-label="Undo action" on:click={() => onUndoSubtask(taskIdx, idx)}>✕</button>
+								{:else if subtask.status === 'skipped'}
+									<button {disabled} type="button" class="skip-btn on" aria-label="Undo skip" on:click={() => onUndoSubtask(taskIdx, idx)}>↺</button>
+								{:else if task.archived}
+									<button {disabled} type="button" class="delete-pill" on:click={() => onUndoSubtask(taskIdx, idx)}>Undo timer</button>
+								{:else}
+									{@const running = subtask.status === 'in-progress'}
+									<button class="play-btn" class:active={running} aria-label={running ? 'Action in progress' : 'Start timer'}
+										type="button" disabled={disabled || running} on:click={() => onStartSubtask(taskIdx, idx)}>{running ? '⏱' : '▶'}</button>
+									<button {disabled} class="check-btn" class:progress={running} aria-label={running ? 'Complete action' : 'Mark done'}
+										type="button" on:click={() => onCompleteSubtask(taskIdx, idx, 'done')}>✓</button>
+									{#if showSkip}
+										<button {disabled} class="skip-btn" type="button" aria-label="Skip action" on:click={() => onSkipSubtask(taskIdx, idx)}>⇥</button>
+									{/if}
+								{/if}
+							</div>
+						</div>
+					{/each}
+				{/if}
 			</div>
 		</div>
+		{#if task.notes || task.time_block || task.context || task.priority != null || (task.pipeline && task.pipeline !== 'inbox')}
+			<details><summary>Task details</summary>
+				{#if task.time_block}<p>Time block · {task.time_block}</p>{/if}
+				{#if task.priority != null}<p>Priority · {task.priority}</p>{/if}
+				{#if task.pipeline && task.pipeline !== 'inbox'}<p>Pipeline · {task.pipeline}</p>{/if}
+				{#if task.context}<p>{task.context}</p>{/if}
+				{#if task.notes}<p>{task.notes}</p>{/if}
+			</details>
+		{/if}
 	</header>
 </section>
 
 <style>
+	.card-row, .pill-row { flex-wrap: wrap; gap: .45rem; }
+	.card-actions { flex-direction: column; max-width: 100%; }
+	.step { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; justify-content: flex-end; }
+	.step-name { font-size: .9rem; }
+	.title-text, .step-name, details p { overflow-wrap: anywhere; }
+	details summary { cursor: pointer; font-size: .88rem; }
+	details p { margin: .4rem 0 0; white-space: pre-line; }
+	@media (max-width: 520px) { .card-row.bottom { align-items: flex-start; flex-direction: column; } .step { justify-content: flex-start; } }
+
 	.card {
 		background: light-dark(white, var(--night-surface));
 		border-radius: 12px;
@@ -181,12 +193,6 @@
 	.card-actions {
 		display: flex;
 		gap: 10px;
-	}
-
-	.btn-icon {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
 	}
 
 	.play-btn {
@@ -301,12 +307,6 @@
 		background: light-dark(#a7f3d0, var(--night-green-hover));
 		border-color: light-dark(#6ee7b7, var(--night-green-line));
 		color: light-dark(#064e3b, var(--night-green));
-	}
-
-	.check-btn.skipped {
-		background: light-dark(#e2e8f0, var(--night-raised));
-		border-color: light-dark(#cbd5e1, var(--night-control-line));
-		color: light-dark(#0f172a, var(--night-text));
 	}
 
 	.skip-btn {

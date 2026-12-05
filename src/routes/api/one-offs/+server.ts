@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import {
-	createOneOff,
+	createOneOff, editOneOff, TaskEditConflict,
 	deleteAllOneOffs,
 	deleteOneOffById,
 	getOneOffBackendStatus,
@@ -52,4 +52,11 @@ export const DELETE: RequestHandler = async ({ url }) => {
 		console.error('one-offs DELETE failed', error);
 		return json({ error: 'Failed to delete task' }, { status: 400 });
 	}
+};
+
+export const PATCH: RequestHandler = async ({request}) => {
+	const body = await request.json().catch(() => null);
+	if (!Number.isInteger(body?.previous?.id) || body.previous.id <= 0 || !body.task) return json({error: 'Invalid task edit'}, {status: 400});
+	try { return json({task: await editOneOff(body.previous, body.task)}); }
+	catch (error) { return json({error: error instanceof Error ? error.message : 'Could not edit task.'}, {status: error instanceof TaskEditConflict ? 409 : 400}); }
 };

@@ -3,9 +3,10 @@ import { todayIsoString } from '$lib/date';
 
 const ENDPOINT = '/api/one-offs';
 
-export async function createOneOffClient(input: Partial<OneOffTaskTemplate>): Promise<OneOffTask> {
+export async function createOneOffClient(input: Partial<OneOffTaskTemplate>, previous?: OneOffTask): Promise<OneOffTask> {
 	const today = todayIsoString();
 	const payload = {
+		previous,
 		task: {
 			...input,
 			scheduled_for: input.scheduled_for ?? today
@@ -13,7 +14,7 @@ export async function createOneOffClient(input: Partial<OneOffTaskTemplate>): Pr
 	};
 
 	const res = await fetch(ENDPOINT, {
-		method: 'POST',
+		method: previous ? 'PATCH' : 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(payload)
 	});

@@ -75,6 +75,16 @@ export const openApiSpec = {
 			}
 		},
 		'/api/one-offs': {
+			patch: {
+				summary: 'Edit a one-off using its previously read values',
+				requestBody: { required: true, content: { 'application/json': { schema: {
+					type: 'object', required: ['previous', 'task'], properties: {
+						previous: { $ref: '#/components/schemas/OneOffTask' },
+						task: { $ref: '#/components/schemas/OneOffTaskTemplate' }
+					}
+				} } } },
+				responses: { '200': { description: 'Updated task' }, '400': { description: 'Invalid task' }, '409': { description: 'Task changed or removed' } }
+			},
 			get: {
 				summary: 'List one-off tasks',
 				parameters: [
@@ -239,6 +249,18 @@ export const openApiSpec = {
 					},
 					'400': { description: 'Invalid id' }
 				}
+			}
+		},
+		'/api/history/move': {
+			patch: {
+				summary: 'Move a completion while preserving its recording time and duration',
+				requestBody: { required: true, content: { 'application/json': { schema: {
+					type: 'object', required: ['source', 'day', 'timestamp', 'timeZone'], properties: {
+						source: { $ref: '#/components/schemas/HistoryEntry' }, day: { type: 'string', format: 'date' },
+						timestamp: { type: 'string', format: 'date-time' }, timeZone: { type: 'string', example: 'Europe/Berlin' }
+					}
+				} } } },
+				responses: { '200': { description: 'Updated history' }, '400': { description: 'Invalid date' }, '409': { description: 'Completion changed or destination is occupied' } }
 			}
 		},
 		'/api/history': {
@@ -534,7 +556,7 @@ export const openApiSpec = {
 			},
 			OneOffTaskTemplate: {
 				type: 'object',
-				required: ['title', 'type', 'pipeline', 'pillar', 'scheduled_for'],
+				required: ['title'],
 				properties: {
 					title: { type: 'string' },
 					type: { $ref: '#/components/schemas/TaskCategory' },
@@ -548,6 +570,7 @@ export const openApiSpec = {
 				}
 			},
 			OneOffTask: {
+				required: ['type', 'pipeline', 'pillar', 'scheduled_for'],
 				allOf: [
 					{ $ref: '#/components/schemas/OneOffTaskTemplate' },
 					{

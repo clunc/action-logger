@@ -1,4 +1,4 @@
-import { now, toDateString } from '$lib/date';
+import { entryDay, now, toDateString } from '$lib/date';
 import { isRecurrenceActiveOnDate } from '$lib/recurrence';
 import type { HistoryEntry, TaskTemplate } from '$lib/types';
 import { updateHistory } from '$lib/server/historyStore';
@@ -12,24 +12,6 @@ const slugify = (value: string) =>
 		.replace(/[^a-z0-9]+/g, '-')
 		.replace(/^-+|-+$/g, '')
 		|| 'task';
-
-const occurrenceFor = (entry: HistoryEntry) => entry.occurrenceDate ?? entry.timestamp.slice(0, 10);
-const matchesSubtask = (entry: HistoryEntry, taskId: string | undefined, taskName: string, subtaskNumber: number) =>
-	(taskId ? entry.taskId === taskId : entry.task === taskName) && entry.subtaskNumber === subtaskNumber;
-
-const hasNonScheduledOnDate = (
-	targetDate: string,
-	taskId: string | undefined,
-	taskName: string,
-	subtaskNumber: number,
-	list: HistoryEntry[]
-) =>
-	list.some(
-		(h) =>
-			matchesSubtask(h, taskId, taskName, subtaskNumber) &&
-			occurrenceFor(h) === targetDate &&
-			!h.isExtra && h.status !== 'scheduled'
-	);
 
 export const pickIds = (tasks: TaskTemplate[]) => {
 	const idSet = new Set<string>();
@@ -105,47 +87,37 @@ export async function seedScheduledHistory(options?: {
 	const tasks = options?.tasks ?? (await getDueTasksForDate(target));
 
 	return updateHistory((history) => {
-		let reconciled = [...history];
-
-		// Ensure scheduled rows exist for every due subtask for the target date.
+		const seen = new Set<string>();
+		const actual = new Set<string>();
+		const closedOneOffs = new Set<string>();
+		const key = (id: string | null | undefined, name: string, step: number) => JSON.stringify([id ?? null, id ? '' : name, step]);
+		for (const entry of history) {
+			if (entry.isExtra) continue;
+			const day = entryDay(entry);
+			if (day < targetIso && entry.taskId?.startsWith('oneoff-') && (!entry.status || entry.status === 'done' || entry.status === 'skipped')) {
+				closedOneOffs.add(entry.taskId);
+			}
+			if (day !== targetIso) continue;
+			const slot = key(entry.taskId, entry.task, entry.subtaskNumber);
+			seen.add(slot);
+			if (entry.status !== 'scheduled') actual.add(slot);
+		}
+		const added: HistoryEntry[] = [];
 		for (const task of tasks) {
-			if (task.isOneOff && history.some(h => h.taskId === task.id && !h.isExtra &&
-				occurrenceFor(h) < targetIso && (h.status === 'done' || h.status === 'skipped'))) continue;
-			const totalSubtasks = Math.max(1, task.subtaskLabels?.length ?? 1);
-			for (let i = 1; i <= totalSubtasks; i++) {
-				const already = reconciled.some(
-					(h) => !h.isExtra && matchesSubtask(h, task.id, task.name, i) && occurrenceFor(h) === targetIso
-				);
-				if (!already) {
-					reconciled = [
-						{
-							taskId: task.id,
-							task: task.name,
-							subtaskNumber: i,
-							durationSeconds: 0,
-							timestamp: `${targetIso}T00:00:00.000Z`,
-							status: 'scheduled',
-							occurrenceDate: targetIso
-						},
-						...reconciled
-					];
-				}
+			if (task.isOneOff && task.id && closedOneOffs.has(task.id)) continue;
+			const steps = Math.max(1, task.subtaskLabels?.length ?? 0);
+			for (let i = 1; i <= steps; i++) {
+				const slot = key(task.id, task.name, i);
+				if (seen.has(slot)) continue;
+				seen.add(slot);
+				added.push({ taskId: task.id, task: task.name, subtaskNumber: i, durationSeconds: 0,
+					timestamp: `${targetIso}T00:00:00.000Z`, status: 'scheduled', occurrenceDate: targetIso });
 			}
 		}
 
-		// Drop scheduled rows where a real status exists for the same day/subtask.
-		reconciled = reconciled.filter(
-			(entry) =>
-				entry.status !== 'scheduled' || occurrenceFor(entry) !== targetIso ||
-				!hasNonScheduledOnDate(
-					occurrenceFor(entry),
-					entry.taskId ?? undefined,
-					entry.task,
-					entry.subtaskNumber,
-					reconciled
-				)
-		);
-		return reconciled;
+		const retained = history.filter(entry => entry.status !== 'scheduled' || entryDay(entry) !== targetIso ||
+			!actual.has(key(entry.taskId, entry.task, entry.subtaskNumber)));
+		return [...added.reverse(), ...retained];
 	});
 }
 

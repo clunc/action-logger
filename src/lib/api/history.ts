@@ -19,7 +19,7 @@ export async function saveActionEntry(entry: HistoryEntry, previousTimestamp: st
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ entry, previousTimestamp })
 	});
-	if (!res.ok) throw new Error(res.status === 409 ? 'Action changed in another session. Review it and try again.' : 'Could not save action.');
+	if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Could not save action.');
 	return (await res.json()).history;
 }
 
@@ -40,7 +40,7 @@ export async function deleteHistoryEntry(entry: {
 	task: string;
 	subtaskNumber: number;
 	timestamp: string;
-}): Promise<void> {
+}): Promise<HistoryEntry[]> {
 	const res = await fetch(HISTORY_ENDPOINT, {
 		method: 'DELETE',
 		headers: { 'Content-Type': 'application/json' },
@@ -50,4 +50,15 @@ export async function deleteHistoryEntry(entry: {
 	if (!res.ok) {
 		throw new Error(`Failed to delete history entry (${res.status})`);
 	}
+	return (await res.json()).history;
+}
+
+export async function moveHistoryEntry(source: HistoryEntry, day: string, timestamp: string): Promise<HistoryEntry[]> {
+	const response = await fetch(HISTORY_ENDPOINT + '/move', {
+		method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ source, day, timestamp, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+	});
+	const result = await response.json();
+	if (!response.ok) throw new Error(result.error || 'Could not move completion.');
+	return result.history;
 }

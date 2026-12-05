@@ -161,7 +161,7 @@ function validateTemplate(raw: unknown, fileName: string, pillarEmojiMap: Pillar
 			throw new Error(`${fileName} entry ${idx + 1} is not an object`);
 		}
 
-		const { name, defaultDurationSeconds, holdLabels, subtaskLabels, pillar, pillarEmoji, pillar_emoji, priority, recurrence } =
+		const { name, defaultDurationSeconds, holdLabels, subtaskLabels, pillar, pillarEmoji, pillar_emoji, priority, recurrence, pipeline, notes, context, time_block } =
 			entry as Record<string, unknown>;
 
 		if (typeof name !== 'string' || !name.trim()) {
@@ -200,6 +200,10 @@ function validateTemplate(raw: unknown, fileName: string, pillarEmojiMap: Pillar
 			pillar: normalizedPillar,
 			pillarEmoji: normalizedEmoji ?? autoEmoji,
 			priority: normalizedPriority,
+			pipeline: typeof pipeline === 'string' ? pipeline.trim() : undefined,
+			notes: typeof notes === 'string' ? notes.trim() : undefined,
+			context: typeof context === 'string' ? context.trim() : undefined,
+			time_block: typeof time_block === 'string' ? time_block.trim() : undefined,
 			recurrence: normalizeRecurrence(recurrence, name.trim())
 		};
 	});

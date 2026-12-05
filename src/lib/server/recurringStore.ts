@@ -36,7 +36,7 @@ async function ensureDbFile() {
 			.then(() => primary.legacyDbFile)
 			.catch(async () => {
 				await fs.access(primary.dbFile).catch(async () => {
-					await fs.writeFile(primary.dbFile, '');
+					await (await fs.open(primary.dbFile, 'a')).close();
 				});
 				return primary.dbFile;
 			});
@@ -51,7 +51,7 @@ async function ensureDbFile() {
 			.then(() => fallbackLegacy)
 			.catch(async () => {
 				await fs.access(fallback.dbFile).catch(async () => {
-					await fs.writeFile(fallback.dbFile, '');
+					await (await fs.open(fallback.dbFile, 'a')).close();
 				});
 				return fallback.dbFile;
 			});

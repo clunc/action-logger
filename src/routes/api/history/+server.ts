@@ -57,7 +57,10 @@ export const POST: RequestHandler = async ({ request }) => {
 			? ((body as any).entries as HistoryEntry[])
 			: toHistoryArray(body);
 	if (!entries.length) return json({ ok: false, message: 'No entries provided' }, { status: 400 });
-	await appendHistory(entries);
+	try { await appendHistory(entries); } catch (error) {
+		if (error instanceof HistoryConflict) return json({ error: error.message }, { status: 409 });
+		throw error;
+	}
 	return json({ ok: true, count: entries.length });
 };
 
@@ -84,7 +87,7 @@ export const PATCH: RequestHandler = async ({ request }) => {
 		const history = await saveAction(entry, previous);
 		return json({ history });
 	} catch (error) {
-		if (error instanceof HistoryConflict) return json({ error: 'Action changed in another session' }, { status: 409 });
+		if (error instanceof HistoryConflict) return json({ error: error.message || 'Action changed in another session. Review it and try again.' }, { status: 409 });
 		throw error;
 	}
 };
@@ -100,10 +103,10 @@ export const DELETE: RequestHandler = async ({ request }) => {
 	}
 
 	let removed = 0;
-	await updateHistory(all => {
+	const history = await updateHistory(all => {
 		const retained = all.filter(entry => !criteriaList.some(crit => matches(entry, crit)));
 		removed = all.length - retained.length;
 		return retained;
 	});
-	return json({ ok: true, removed });
+	return json({ ok: true, removed, history });
 };

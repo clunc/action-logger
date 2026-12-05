@@ -36,6 +36,7 @@ export const load: PageServerLoad = async () => {
 
 		await seedScheduledHistory();
 		return {
+			catalogError: '',
 			taskTemplate: pickIds(template),
 			templateVersion: version,
 			oneOffs: oneOffs as OneOffTask[],
@@ -43,10 +44,10 @@ export const load: PageServerLoad = async () => {
 			pillarEmojiMap
 		};
 	} catch (error) {
-		console.error('Failed to load task template, using fallback', error);
-		const fallback: TaskTemplate[] = [{ name: 'Forward Fold', defaultDurationSeconds: 60 }];
+		console.error('Failed to load task catalog', error);
 		return {
-			taskTemplate: pickIds(fallback),
+			catalogError: 'Could not load the task list. Reload to try again.',
+			taskTemplate: [] as TaskTemplate[],
 			templateVersion: Date.now(),
 			oneOffs: [] as OneOffTask[],
 			recurringTasks: [] as RecurringTask[],

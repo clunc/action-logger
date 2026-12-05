@@ -3,11 +3,11 @@
 Action Logger is a daily execution tracker: load a curated list of recurring and one-off tasks, mark subtasks as you work, and keep an audit trail of what you actually did today.
 
 ## What it does
-- Builds a “today” session from recurring rules and due/overdue one-offs.
-- Lets you start, complete, skip, and undo subtasks; records timestamp, status, and duration.
-- Shows “Today’s Actions” so you can review what you did and when.
-- Surfaces progress (today’s completion %), streaks (consecutive days with activity), and monthly accordance (days with any action this month).
-- Supports adding or deleting one-off tasks from the UI; recurring tasks stay in the template.
+- Browse daily plans with the arrows, swipe, or a dated link. Remaining, completed, and skipped counts use individual steps.
+- Start a timer, complete or skip a step, and undo it. Log extra actions on the credited day. Completed extras count toward active days and streaks.
+- Use Day history to move a completion. Its duration and original recording time follow it. Removing a task retains recorded work.
+- Capture a one-off with a title and due date. Schedule and details holds optional fields and recurring rules. Upcoming shows future one-offs and the next date for each routine.
+- Review missed non-daily routines on their original dates. Recorded misses stay available, and the most recent seven days are checked for dates the scheduler missed.
 
 ## Quick start (dev)
 ```bash

@@ -1,8 +1,28 @@
 <script lang="ts">
 	import type { HistoryEntry } from '$lib/types';
+	import { entryDay, shiftDay } from '$lib/date';
 	import { formatTimestamp } from '$lib/tasks';
 
 export let dayLabel = 'Today';
+export let today: string;
+export let onMove: (entry: HistoryEntry, day: string) => Promise<boolean>;
+let editing: HistoryEntry | null = null;
+let target = '';
+let moving = false;
+let moveError = '';
+function openMove(entry: HistoryEntry) {
+	editing = entry;
+	target = shiftDay(entryDay(entry), -1);
+	moveError = '';
+}
+async function submitMove() {
+	if (moving || !editing) return;
+	moving = true;
+	try {
+		if (await onMove(editing, target)) editing = null;
+		else moveError = 'Could not move this completion. Check the message above before retrying.';
+	} finally { moving = false; }
+}
 export let onRemoveExtra: (entry: HistoryEntry) => void;
 export let entries: HistoryEntry[] = [];
 export let subtaskLabelsMap: Record<string, string[] | undefined> = {};
@@ -16,7 +36,7 @@ const formatEntryLabel = (entry: HistoryEntry) => {
 </script>
 
 {#if entries.length > 0}
-	<section class="history-section">
+	<section class="history-section" id="action-history">
 		<div class="history-title">{dayLabel} · Actions</div>
 		{#each entries as entry}
 			<article class="history-card">
@@ -38,6 +58,18 @@ const formatEntryLabel = (entry: HistoryEntry) => {
 						Completed
 					{/if}
 				</div>
+				{#if !entry.status || entry.status === 'done'}
+					{#if editing && editing.timestamp === entry.timestamp && editing.task === entry.task && editing.taskId === entry.taskId && editing.subtaskNumber === entry.subtaskNumber}
+						<form on:submit|preventDefault={submitMove}>
+							<label>Credit to day <input type="date" required max={today} bind:value={target} /></label>
+							<button type="submit" disabled={moving || !target || target === entryDay(entry)}>Save move</button>
+							<button type="button" disabled={moving} on:click={() => editing = null}>Cancel</button>
+							{#if moveError}<p role="alert">{moveError}</p>{/if}
+						</form>
+					{:else}
+						<button type="button" on:click={() => openMove(entry)}>Move to another day</button>
+					{/if}
+				{/if}
 				{#if entry.isExtra}
 					<button type="button" on:click={() => onRemoveExtra(entry)}>Undo extra action</button>
 				{/if}
@@ -47,6 +79,10 @@ const formatEntryLabel = (entry: HistoryEntry) => {
 {/if}
 
 <style>
+	form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+	input, button { border: 1px solid light-dark(#cbd5e1,var(--night-control-line)); color: inherit; background: light-dark(white,var(--night-surface)); border-radius: 8px; padding: .5rem; }
+	.history-card button { margin: .35rem .3rem 0 0; }
+
 	.entry-time { font-size: .85rem; margin-bottom: .35rem; }
 	button { min-height: 44px; padding: 0 .75rem; cursor: pointer; }
 	.history-section {

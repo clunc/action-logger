@@ -4,9 +4,10 @@
 	import DayNavigation from '$lib/components/DayNavigation.svelte';
 	import ExtraAction from '$lib/components/ExtraAction.svelte';
 	import HistoryList from '$lib/components/HistoryList.svelte';
-	import { saveActionEntry, deleteHistoryEntry, fetchHistory } from '$lib/api/history';
+	import { saveActionEntry, deleteHistoryEntry, fetchHistory, moveHistoryEntry } from '$lib/api/history';
 	import { createOneOffClient, deleteOneOffClient } from '$lib/api/oneOffs';
-	import { createRecurringClient } from '$lib/api/recurring';
+	import { createRecurringClient, listRecurringClient } from '$lib/api/recurring';
+	import { groupSteps, historicalTasks, missedRoutines, nextOccurrence } from '$lib/agenda';
 	import { createSession } from '$lib/tasks';
 	import type { HistoryEntry, SessionTask, TaskTemplate, OneOffTask, RecurringTask } from '$lib/types';
 	import { isOverdueOneOff, isOverdueRecurring } from '$lib/overdue';
@@ -44,13 +45,28 @@
 	let newOneOff = {
 		title: '',
 		type: 'operational' as OneOffTask['type'],
-		pipeline: '',
-		pillar: '',
 		time_block: '',
 		priority: '',
 		notes: ''
 	};
 	let showOneOffModal = false;
+	let editingOneOff: OneOffTask | undefined;
+	let view: 'day' | 'upcoming' = 'day';
+	let notice = '';
+	let catalogRequest = 0;
+	$: catalogError = data.catalogError;
+	async function refreshCatalog() {
+		const generation = ++catalogRequest;
+		try {
+			const [one, recurring] = await Promise.all([fetch('/api/one-offs'), listRecurringClient()]);
+			if (!one.ok) return;
+			const result = await one.json();
+			if (generation === catalogRequest && Array.isArray(result.tasks)) {
+				oneOffs = result.tasks;
+				recurringTasks = recurring;
+			}
+		} catch { /* Another focus will retry the catalog refresh. */ }
+	}
 	let pipelineSelect = '';
 	let pillarSelect = '';
 	let pipelineCustom = '';
@@ -105,20 +121,6 @@
 		notes: task.notes
 	});
 	const templateKey = (task: { id?: string; name: string }) => task.id ?? task.name;
-	$: {
-		if (pipelineSelect && pipelineSelect !== '__custom') {
-			newOneOff.pipeline = pipelineSelect;
-		} else if (pipelineSelect !== '__custom') {
-			newOneOff.pipeline = '';
-		}
-
-		if (pillarSelect && pillarSelect !== '__custom') {
-			newOneOff.pillar = pillarSelect;
-		} else if (pillarSelect !== '__custom') {
-			newOneOff.pillar = '';
-		}
-	}
-
 	function updateDayUrl() {
 		const url = new URL(window.location.href);
 		if (selectedDay === today) url.searchParams.delete('day');
@@ -128,7 +130,10 @@
 
 	function selectDay(day: string) {
 		today = todayIsoString();
-		if (day > today || day === selectedDay) return;
+		if (saving || day > today) return;
+		view = 'day';
+		if (day === selectedDay) return;
+		notice = '';
 		selectedDay = day;
 		updateDayUrl();
 	}
@@ -137,7 +142,7 @@
 		let start: Touch | undefined;
 		function begin(event: TouchEvent) {
 			const target = event.target as Element;
-			start = !showOneOffModal && !showDeleteModal && event.touches.length === 1 && !target.closest('input, select, button, summary, a, textarea, form, [role=dialog], platform-theme-switch')
+			start = view === 'day' && !showOneOffModal && !showDeleteModal && event.touches.length === 1 && !target.closest('input, select, button, summary, a, textarea, form, [role=dialog], platform-theme-switch')
 				? event.touches[0] : undefined;
 		}
 		function end(event: TouchEvent) {
@@ -171,11 +176,13 @@
 		const poll = setInterval(syncHistory, 15000);
 		const watcher = import.meta.env.DEV ? startTemplateWatcher() : null;
 		window.addEventListener('focus', syncHistory);
+		window.addEventListener('focus', refreshCatalog);
 		return () => {
 			++fetchGeneration;
 			clearInterval(poll);
 			if (watcher) clearInterval(watcher);
 			window.removeEventListener('focus', syncHistory);
+			window.removeEventListener('focus', refreshCatalog);
 		};
 	});
 
@@ -223,7 +230,8 @@
 
 	function setStatus(taskIdx: number, subtaskIdx: number, status: 'done' | 'skipped' | 'in-progress') {
 		const task = currentSession[taskIdx];
-		const subtask = task.subtasks[subtaskIdx];
+		const subtask = task.subtasks.find(step => step.subtaskNumber === subtaskIdx + 1);
+		if (!subtask || task.archived) return;
 		const previous = subtask.status === 'scheduled' ? null : subtask.timestamp;
 		const instant = now();
 		const durationSeconds = status === 'done' && subtask.startedAt
@@ -248,15 +256,21 @@
 	}
 
 	function removeEntry(entry: HistoryEntry) {
-		return changeHistory(async () => {
-			await deleteHistoryEntry(entry);
-			return history.filter(h => h !== entry);
-		});
+		return changeHistory(() => deleteHistoryEntry(entry));
+	}
+
+	async function moveEntry(entry: HistoryEntry, day: string) {
+		const timestamp = entryTimes(day, new Date(entry.timestamp)).timestamp;
+		if (!await changeHistory(() => moveHistoryEntry(entry, day, timestamp))) return false;
+		selectDay(day);
+		notice = `Completion moved to ${day}.`;
+		return true;
 	}
 
 	function undoSubtask(taskIdx: number, subtaskIdx: number) {
 		const task = currentSession[taskIdx];
-		const subtask = task.subtasks[subtaskIdx];
+		const subtask = task.subtasks.find(step => step.subtaskNumber === subtaskIdx + 1);
+		if (!subtask) return;
 		const entry = selectedHistory.find(h => !h.isExtra && h.timestamp === subtask.timestamp &&
 			h.subtaskNumber === subtask.subtaskNumber && (h.taskId ? h.taskId === task.id : h.task === task.name));
 		if (entry) void removeEntry(entry);
@@ -270,11 +284,15 @@
 		0
 	);
 	$: completionPercent = totalSubtasks === 0 ? 0 : Math.round((completedSubtasks / totalSubtasks) * 100);
-	const isTaskDone = (task: SessionTask) =>
-		task.subtasks.every((subtask) => subtask.status === 'done' || subtask.status === 'skipped');
-	$: sessionIndexed = currentSession.map((task, taskIdx) => ({ task, taskIdx }));
-	$: activeSession = sessionIndexed.filter(({ task }) => !isTaskDone(task));
-	$: doneSession = sessionIndexed.filter(({ task }) => isTaskDone(task));
+	const sections = [
+		{ key: 'remaining', label: 'Remaining', style: 'active' },
+		{ key: 'completed', label: 'Completed', style: 'done' },
+		{ key: 'skipped', label: 'Skipped', style: 'skipped' }
+	] as const;
+	$: groups = sections.map(section => {
+		const items = groupSteps(currentSession, section.key);
+		return { ...section, items, count: items.reduce((sum, item) => sum + item.task.subtasks.length, 0) };
+	});
 
 	function streakLength(days: Set<string>, day: string) {
 		let cursor = days.has(day) ? day : shiftDay(day, -1);
@@ -289,8 +307,9 @@
 	$: completedDays = new Set(history.filter(h => !h.status || h.status === 'done').map(entryDay));
 	$: streakHasToday = completedDays.has(selectedDay);
 	$: streakDays = streakLength(completedDays, selectedDay);
-	$: monthlyAccordance = Math.round(100 * [...completedDays].filter(day =>
-		day.startsWith(selectedDay.slice(0, 7)) && day <= selectedDay).length / Number(selectedDay.slice(-2)));
+	$: activeDays = [...completedDays].filter(day =>
+		day.startsWith(selectedDay.slice(0, 7)) && day <= selectedDay).length;
+	$: monthlyAccordance = Math.round(100 * activeDays / Number(selectedDay.slice(-2)));
 	$: pillarEmojiMap = {
 		...serverPillarEmojiMap,
 		...Object.fromEntries(
@@ -307,7 +326,7 @@
 			subtaskLabels: [''],
 			pillar: task.pillar,
 			pillarEmoji: task.pillar ? pillarEmojiMap[normalizePillarKey(task.pillar)] : undefined,
-			priority: task.priority,
+			priority: task.priority, pipeline: task.pipeline, time_block: task.time_block, context: task.context, notes: task.notes,
 			recurrence: { frequency: 'daily' as const },
 			isOneOff: true,
 			oneOffId: task.id,
@@ -361,15 +380,23 @@
 			] as string[]
 		)
 	);
-	$: currentSession = createSession(allTemplates, history, selectedDay);
+	$: currentSession = [...createSession(allTemplates, history, selectedDay), ...historicalTasks(selectedHistory, catalog)];
+	$: missed = missedRoutines(catalog, history, selectedDay, recurringCreated);
+	$: oneOffDays = new Map(history.filter(h => h.taskId?.startsWith('oneoff-') && !h.isExtra && h.status !== 'scheduled')
+		.map(h => [h.taskId, entryDay(h)]));
+	$: upcoming = catalog.flatMap(task => {
+		if (task.isOneOff && oneOffDays.has(task.id)) return [];
+		const day = nextOccurrence(task, today);
+		return day ? [{ task, day }] : [];
+	}).sort((a, b) => a.day.localeCompare(b.day) || a.task.name.localeCompare(b.task.name));
 
 	function validateOneOff() {
 		const trimmedTitle = newOneOff.title.trim();
-		const pipelineValue = pipelineSelect === '__custom' ? pipelineCustom.trim() : newOneOff.pipeline.trim();
-		const pillarValue = pillarSelect === '__custom' ? pillarCustom.trim() : newOneOff.pillar.trim();
+		const pipelineValue = pipelineSelect === '__custom' ? pipelineCustom.trim() : pipelineSelect.trim();
+		const pillarValue = pillarSelect === '__custom' ? pillarCustom.trim() : pillarSelect.trim();
 		if (!trimmedTitle) return 'Title is required';
-		if (!pipelineValue) return 'Pipeline is required';
-		if (!pillarValue) return 'Pillar is required';
+		if (!pipelineValue && pipelineSelect === '__custom') return 'Enter a pipeline name';
+		if (!pillarValue && pillarSelect === '__custom') return 'Enter a pillar name';
 		if (newOneOffKind === 'one-off') {
 			if (!oneOffDueDate) return 'Due date is required for one-off';
 		}
@@ -383,7 +410,7 @@
 				const month = Number(recurrenceYearMonth);
 				const day = Number(recurrenceYearDay);
 				if (!Number.isInteger(month) || month < 1 || month > 12) return 'Yearly month must be 1-12';
-				if (!Number.isInteger(day) || day < 1 || day > 31) return 'Yearly day must be 1-31';
+				if (!Number.isInteger(day) || day < 1 || day > new Date(2000, month, 0).getDate()) return 'Choose a valid day for this month';
 			}
 		}
 		return '';
@@ -391,6 +418,7 @@
 
 	async function submitOneOff(event: Event) {
 		event.preventDefault();
+		if (creating) return;
 		createError = '';
 		const errorMsg = validateOneOff();
 		if (errorMsg) {
@@ -400,13 +428,14 @@
 		creating = true;
 		try {
 			const priorityNum = newOneOff.priority === '' ? undefined : Number(newOneOff.priority);
-			const pipelineValue = pipelineSelect === '__custom' ? pipelineCustom.trim() : newOneOff.pipeline.trim();
-			const pillarValue = pillarSelect === '__custom' ? pillarCustom.trim() : newOneOff.pillar.trim();
+			const pipelineValue = pipelineSelect === '__custom' ? pipelineCustom.trim() : pipelineSelect.trim();
+			const pillarValue = pillarSelect === '__custom' ? pillarCustom.trim() : pillarSelect.trim();
 			const payload: any = {
 				title: newOneOff.title.trim(),
 				type: newOneOff.type,
-				pipeline: pipelineValue,
-				pillar: pillarValue,
+				pipeline: pipelineValue || 'inbox',
+				pillar: pillarValue || 'unassigned',
+				context: editingOneOff?.context,
 				time_block: newOneOff.time_block.trim() || undefined,
 				priority: Number.isFinite(priorityNum) ? Math.round(priorityNum as number) : undefined,
 				notes: newOneOff.notes.trim() || undefined
@@ -432,48 +461,64 @@
 			if (newOneOffKind === 'recurring') {
 				const createdRecurring = await createRecurringClient(payload);
 				recurringTasks = [createdRecurring, ...recurringTasks];
+				notice = `${createdRecurring.title} saved · ${formatRecurrence(createdRecurring.recurrence)}.`;
 			} else {
-				const created = await createOneOffClient(payload);
-				oneOffs = [created, ...oneOffs];
+				const created = await createOneOffClient(payload, editingOneOff);
+				oneOffs = [created, ...oneOffs.filter(t => t.id !== created.id)];
+				if (created.scheduled_for > today) view = 'upcoming';
+				notice = `${created.title} saved for ${created.scheduled_for}.`;
 			}
 
-			newOneOff = {
-				title: '',
-				type: 'operational',
-				pipeline: '',
-				pillar: '',
-				time_block: '',
-				priority: '',
-				notes: ''
-			};
-			pipelineSelect = '';
-			pillarSelect = '';
-			pipelineCustom = '';
-			pillarCustom = '';
-			recurrenceFrequency = 'daily';
-			recurrenceWeeklyDays = [];
-			recurrenceMonthlyDay = '';
-			recurrenceYearMonth = '';
-			recurrenceYearDay = '';
-			oneOffDueDate = '';
+			catalogRequest++;
 			showOneOffModal = false;
 		} catch (error: unknown) {
-			const message = error instanceof Error ? error.message : 'Failed to create action';
+			await refreshCatalog();
+			const message = error instanceof Error ? error.message : 'Could not save task.';
 			createError = message;
 		} finally {
 			creating = false;
 		}
 	}
 
-	function openOneOffModal() {
+	function openOneOffModal(id?: number) {
+		const task = oneOffs.find(item => item.id === id);
+		editingOneOff = task;
+		newOneOff = { title: task?.title ?? '', type: task?.type ?? 'operational',
+			time_block: task?.time_block ?? '', priority: task?.priority?.toString() ?? '', notes: task?.notes ?? '' };
+		newOneOffKind = 'one-off';
+		pipelineSelect = task?.pipeline ?? '';
+		pillarSelect = task?.pillar ?? '';
+		pipelineCustom = pillarCustom = '';
+		recurrenceFrequency = 'daily';
+		recurrenceWeeklyDays = [];
+		recurrenceMonthlyDay = recurrenceYearMonth = recurrenceYearDay = '';
 		createError = '';
-		oneOffDueDate = selectedDay;
+		oneOffDueDate = task?.scheduled_for ?? (view === 'upcoming' ? shiftDay(today, 1) : selectedDay);
 		showOneOffModal = true;
 	}
 
 	function closeOneOffModal() {
 		if (creating) return;
 		showOneOffModal = false;
+	}
+
+	function focusDialog(node: HTMLElement) {
+		const previous = document.activeElement as HTMLElement | null;
+		(node.querySelector<HTMLElement>('input[type=text]') ?? node.querySelector<HTMLElement>('button'))?.focus();
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				showDeleteModal ? closeDeleteModal() : closeOneOffModal();
+			}
+			if (event.key !== 'Tab') return;
+			const items = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea, summary')]
+				.filter(el => el.getClientRects().length);
+			const first = items[0], last = items[items.length - 1];
+			if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+		};
+		node.addEventListener('keydown', onKey);
+		return { destroy() { node.removeEventListener('keydown', onKey); previous?.focus(); } };
 	}
 
 	function openDeleteModal(oneOffId: number, name: string) {
@@ -504,6 +549,7 @@
 	async function deleteOneOff(oneOffId: number) {
 		try {
 			await deleteOneOffClient(oneOffId);
+			catalogRequest++;
 			oneOffs = oneOffs.filter(o => o.id !== oneOffId);
 		} catch {
 			loadError = 'Could not delete task.';
@@ -573,7 +619,7 @@
 				</div>
 				<div class="summary-pill" aria-live="polite">
 					<span class="pill-icon">🎯</span>
-					<span>{monthlyAccordance}% month</span>
+					<span>{monthlyAccordance}% days active</span>
 				</div>
 			</div>
 		<platform-theme-switch></platform-theme-switch>
@@ -588,102 +634,86 @@
 			{#if loadError}
 				<div class="alert" role="alert">{loadError}</div>
 			{/if}
-			<DayNavigation day={selectedDay} {today} onSelect={selectDay} />
-			<section class="summary">
-				<div class="summary-card">
-					<div class="summary-label">{dayLabel}</div>
-					<div class="summary-value">{completionPercent}%</div>
-					<div class="summary-sub">
-						{completedSubtasks} / {totalSubtasks} actions
+			{#if catalogError}<p class="alert" role="alert">{catalogError}</p>{/if}
+			<nav class="view-nav" aria-label="Action views">
+				<button type="button" aria-pressed={view === 'day'} on:click={() => view = 'day'}>Day</button>
+				<button type="button" aria-pressed={view === 'upcoming'} on:click={() => view = 'upcoming'}>Upcoming</button>
+			</nav>
+			{#if notice}<p class="notice" role="status">{notice}</p>{/if}
+			{#if view === 'day'}
+				<DayNavigation day={selectedDay} {today} onSelect={selectDay} />
+				<section class="summary">
+					<div class="summary-card">
+						<div class="summary-label">Planned completion</div>
+						<div class="summary-value">{completionPercent}%</div>
+						<div class="summary-sub">{completedSubtasks} / {totalSubtasks} steps</div>
 					</div>
-				</div>
-				<div class="summary-card">
-			<div class="summary-label">Streak</div>
-			<div class="summary-value">{streakDays}</div>
-			<div class="summary-sub">
-				{streakHasToday ? 'On fire' : 'No completion this day'}
-			</div>
-		</div>
-				<div class="summary-card">
-					<div class="summary-label">Monthly Accordance</div>
-					<div class="summary-value">{monthlyAccordance}%</div>
-					<div class="summary-sub">Through {dayLabel.toLowerCase()}</div>
-				</div>
-			</section>
-			<button class="oneoff-add-button" type="button" on:click={openOneOffModal}>
-				<span class="add-icon">＋</span>
-				<span class="add-title">Add task</span>
+					<div class="summary-card">
+						<div class="summary-label">Streak</div><div class="summary-value">{streakDays}</div>
+						<div class="summary-sub">{streakHasToday ? 'Active this day' : 'No completion this day'}</div>
+					</div>
+					<div class="summary-card">
+						<div class="summary-label">Days active this month</div><div class="summary-value">{activeDays}</div>
+						<div class="summary-sub">of {Number(selectedDay.slice(-2))} days elapsed</div>
+					</div>
+				</section>
+			{/if}
+			<button class="oneoff-add-button" type="button" disabled={Boolean(catalogError)} on:click={() => openOneOffModal()}>
+				<span aria-hidden="true" class="add-icon">＋</span><span class="add-title">Add task</span>
 			</button>
-			<section class="action-section active">
-				<div class="section-header">
-					<h2 class="section-title">Active actions</h2>
-					<span class="section-count">{activeSession.length}</span>
-				</div>
-				{#if activeSession.length === 0}
-					<p class="section-empty">No active actions for this day.</p>
-				{:else}
-					{#each activeSession as entry (templateKey(entry.task) + '-' + entry.taskIdx)}
-						<TaskCard
-							task={entry.task}
-							taskIdx={entry.taskIdx}
-							recurrenceLabel={recurrenceLabels[templateKey(entry.task)] ?? 'Recurring'}
-							isOneOff={Boolean(entry.task.isOneOff)}
-							overdue={isOverdueTemplate(entry.task, history, ready, asOf)}
-							pillarLabel={entry.task.pillar}
-							pillarEmoji={entry.task.pillarEmoji}
-							onStartSubtask={(i, j) => setStatus(i, j, 'in-progress')}
-							onCompleteSubtask={(i, j) => setStatus(i, j, 'done')}
-							onUndoSubtask={undoSubtask}
-							onSkipSubtask={(idx, subIdx) => setStatus(idx, subIdx, 'skipped')}
-							showSkip={isOverdueTemplate(entry.task, history, ready, asOf)}
-							onDelete={
-								entry.task.oneOffId
-									? () => openDeleteModal(entry.task.oneOffId as number, entry.task.name)
-									: null
-							}
-						/>
-					{/each}
+			{#if view === 'upcoming'}
+				<section class="action-section">
+					<h2 class="section-title">Upcoming</h2>
+					<p class="section-empty">Future one-offs and the next date for each routine.</p>
+					{#each upcoming as item (templateKey(item.task))}
+						<article class="agenda-row">
+							<div><strong>{item.task.name}</strong><p><time>{item.day}</time> · {item.task.isOneOff ? 'One-off' : formatRecurrence(item.task.recurrence)}</p>
+								{#if item.task.time_block}<p>{item.task.time_block}</p>{/if}
+								{#if item.task.notes}<p class="task-notes">{item.task.notes}</p>{/if}
+							</div>
+							{#if item.task.oneOffId}<button type="button" class="ghost-btn" on:click={() => openOneOffModal(item.task.oneOffId)}>Edit task</button>{/if}
+						</article>
+					{:else}<p>No upcoming tasks.</p>{/each}
+				</section>
+			{:else}
+				{#key selectedDay}
+					{#if catalog.length}<ExtraAction templates={catalog} {dayLabel} onLog={addExtra} />{/if}
+				{/key}
+				{#if missed.length}
+					<details class="missed"><summary>Missed routines ({missed.length})</summary>
+						{#each missed as item}
+							<div class="agenda-row"><div><strong>{item.name}</strong><p>{item.days.length} missed {item.days.length === 1 ? 'date' : 'dates'}</p></div>
+								{#if item.days.length === 1}
+									<button type="button" class="ghost-btn" on:click={() => selectDay(item.days[0])}>Review {item.days[0]}</button>
+								{:else}
+									<select class="ghost-btn" aria-label={'Review missed dates for ' + item.name} on:change={e => selectDay(e.currentTarget.value)}>
+										<option value="">Review a date…</option>
+										{#each item.days as date}<option value={date}>{date}</option>{/each}
+									</select>
+								{/if}
+							</div>
+						{/each}
+					</details>
 				{/if}
-			</section>
-
-			<section class="action-section done">
-				<div class="section-header">
-					<h2 class="section-title">Done actions</h2>
-					<span class="section-count">{doneSession.length}</span>
-				</div>
-				{#if doneSession.length === 0}
-					<p class="section-empty muted">No completed actions yet.</p>
-				{:else}
-					{#each doneSession as entry (templateKey(entry.task) + '-' + entry.taskIdx)}
-						<TaskCard
-							task={entry.task}
-							taskIdx={entry.taskIdx}
-							recurrenceLabel={recurrenceLabels[templateKey(entry.task)] ?? 'Recurring'}
-							isOneOff={Boolean(entry.task.isOneOff)}
-							overdue={isOverdueTemplate(entry.task, history, ready, asOf)}
-							pillarLabel={entry.task.pillar}
-							pillarEmoji={entry.task.pillarEmoji}
-							onStartSubtask={(i, j) => setStatus(i, j, 'in-progress')}
-							onCompleteSubtask={(i, j) => setStatus(i, j, 'done')}
-							onUndoSubtask={undoSubtask}
-							onSkipSubtask={(idx, subIdx) => setStatus(idx, subIdx, 'skipped')}
-							showSkip={isOverdueTemplate(entry.task, history, ready, asOf)}
-							onDelete={
-								entry.task.oneOffId
-									? () => openDeleteModal(entry.task.oneOffId as number, entry.task.name)
-									: null
-							}
-						/>
-					{/each}
-				{/if}
-			</section>
-
-			{#key selectedDay}
-				{#if catalog.length}
-					<ExtraAction templates={catalog} {dayLabel} onLog={addExtra} />
-				{/if}
-			{/key}
-			<HistoryList entries={selectedHistory} {dayLabel} {subtaskLabelsMap} onRemoveExtra={removeEntry} />
+				{#if selectedHistory.length}<a class="history-link" href="#action-history">Day history ↓</a>{/if}
+				{#each groups as group (group.key)}
+					<section class={'action-section ' + group.style}>
+						<div class="section-header"><h2 class="section-title">{group.label}</h2><span class="section-count">{group.count}</span></div>
+						{#each group.items as entry (templateKey(entry.task))}
+							<TaskCard task={entry.task} taskIdx={entry.taskIdx}
+								recurrenceLabel={entry.task.archived ? 'Removed task' : recurrenceLabels[templateKey(entry.task)] ?? 'Recurring'}
+								isOneOff={Boolean(entry.task.isOneOff)} overdue={group.key === 'remaining' && isOverdueTemplate(entry.task, history, ready, asOf)}
+								pillarLabel={entry.task.pillar} pillarEmoji={entry.task.pillarEmoji} disabled={saving || !historyLoaded || Boolean(catalogError)}
+								onStartSubtask={(i, j) => setStatus(i, j, 'in-progress')} onCompleteSubtask={(i, j) => setStatus(i, j, 'done')}
+								onUndoSubtask={undoSubtask} onSkipSubtask={(i, j) => setStatus(i, j, 'skipped')} showSkip={group.key === 'remaining'}
+								blockedDay={entry.task.isOneOff && group.key === 'remaining' && oneOffDays.get(entry.task.id) !== selectedDay ? oneOffDays.get(entry.task.id) : undefined}
+								onViewDay={selectDay} onEdit={entry.task.oneOffId ? () => openOneOffModal(entry.task.oneOffId) : null}
+								onDelete={entry.task.oneOffId ? () => openDeleteModal(entry.task.oneOffId as number, entry.task.name) : null} />
+						{:else}<p class="section-empty">No {group.label.toLowerCase()} steps.</p>{/each}
+					</section>
+				{/each}
+				<HistoryList entries={selectedHistory} {dayLabel} {today} {subtaskLabelsMap} onRemoveExtra={removeEntry} onMove={moveEntry} />
+			{/if}
 		</div>
 	{/if}
 
@@ -697,15 +727,15 @@
 			on:keydown={(event) => handleBackdropKey(event, closeOneOffModal)}
 		>
 			<div
-				class="modal-card"
-				role="dialog"
+				class="modal-card" aria-labelledby="task-dialog-title"
+				role="dialog" use:focusDialog
 				aria-modal="true"
 				tabindex="-1"
 				on:click|stopPropagation
 				on:keydown|stopPropagation
 			>
 				<header class="modal-header">
-					<h3>Add task</h3>
+					<h3 id="task-dialog-title">{editingOneOff ? 'Edit task' : 'Add task'}</h3>
 					<button class="icon-btn" type="button" on:click={closeOneOffModal} aria-label="Close dialog">
 						✕
 					</button>
@@ -716,10 +746,19 @@
 							<span>Title *</span>
 							<input type="text" bind:value={newOneOff.title} placeholder="Action title" required />
 						</label>
+					{#if newOneOffKind === 'one-off'}
 						<label>
-							<span>Pipeline *</span>
+							<span>Due date *</span>
+							<input type="date" bind:value={oneOffDueDate} />
+						</label>
+					{/if}
+					</div>
+					<details class="task-options"><summary>Schedule and details</summary>
+					<div class="form-grid">
+						<label>
+							<span>Pipeline</span>
 							<select bind:value={pipelineSelect}>
-								<option value="">Select pipeline</option>
+								<option value="">Inbox</option>
 								{#each pipelineOptions as option}
 									<option value={option}>{option}</option>
 								{/each}
@@ -727,9 +766,9 @@
 							</select>
 						</label>
 						<label>
-							<span>Pillar *</span>
+							<span>Pillar</span>
 							<select bind:value={pillarSelect}>
-								<option value="">Select pillar</option>
+								<option value="">Unassigned</option>
 								{#each pillarOptions as option}
 									<option value={option}>{option}</option>
 								{/each}
@@ -761,17 +800,12 @@
 					</div>
 					<label>
 						<span>Kind</span>
-						<select bind:value={newOneOffKind}>
+						<select bind:value={newOneOffKind} disabled={Boolean(editingOneOff)}>
 							<option value="one-off">One-off</option>
 							<option value="recurring">Recurring</option>
 						</select>
 					</label>
-					{#if newOneOffKind === 'one-off'}
-						<label>
-							<span>Due date *</span>
-							<input type="date" bind:value={oneOffDueDate} />
-						</label>
-					{:else}
+					{#if newOneOffKind === 'recurring'}
 						<label>
 							<span>Recurrence</span>
 							<select bind:value={recurrenceFrequency}>
@@ -863,12 +897,13 @@
 						<span>Notes</span>
 						<textarea rows="2" bind:value={newOneOff.notes} placeholder="Context or checklist"></textarea>
 					</label>
+					</details>
 					<div class="form-actions">
 						{#if createError}
 							<div class="form-error" role="alert">{createError}</div>
 						{/if}
 						<button class="primary-btn" type="submit" disabled={creating}>
-							{creating ? 'Adding…' : 'Add action'}
+							{creating ? 'Saving…' : editingOneOff ? 'Save changes' : 'Add action'}
 						</button>
 					</div>
 				</form>
@@ -886,20 +921,20 @@
 			on:keydown={(event) => handleBackdropKey(event, closeDeleteModal)}
 		>
 			<div
-				class="modal-card small"
-				role="dialog"
+				class="modal-card small" aria-labelledby="delete-dialog-title"
+				role="dialog" use:focusDialog
 				aria-modal="true"
 				tabindex="-1"
 				on:click|stopPropagation
 				on:keydown|stopPropagation
 			>
 				<header class="modal-header">
-					<h3>Delete one-off?</h3>
+					<h3 id="delete-dialog-title">Delete one-off?</h3>
 					<button class="icon-btn" type="button" on:click={closeDeleteModal} aria-label="Close dialog">
 						✕
 					</button>
 				</header>
-				<p class="confirm-text">Delete “{deleteTargetName}”? This cannot be undone.</p>
+				<p class="confirm-text">Delete “{deleteTargetName}”? Logged history will stay on its credited day.</p>
 				<div class="form-actions space-between">
 					<button class="ghost-btn" type="button" on:click={closeDeleteModal}>Cancel</button>
 					<button class="danger-btn" type="button" on:click={confirmDeleteModal}>Delete</button>
@@ -911,6 +946,20 @@
 </div>
 
 <style>
+	.view-nav { display: flex; gap: .3rem; margin-bottom: 1rem; }
+	.view-nav button { border: 1px solid light-dark(#cbd5e1,var(--night-line)); background: light-dark(white,var(--night-surface)); color: inherit; border-radius: 8px; padding: .65rem 1rem; min-height: 44px; cursor: pointer; }
+	.view-nav button[aria-pressed=true] { background: light-dark(#e4efff,var(--night-blue-tint)); color: light-dark(#1e487e,var(--night-blue)); font-weight: 700; }
+	.notice, .history-link { display: block; margin: .5rem 0 1rem; }
+	.history-link { color: light-dark(#245782,var(--night-blue)); }
+	.missed { margin-bottom: .75rem; background: light-dark(white,var(--night-surface)); border: 1px solid light-dark(#d5deea,var(--night-line)); border-radius: 12px; }
+	.missed summary, .task-options summary { padding: .85rem; cursor: pointer; font-weight: 650; }
+	.task-options[open] > :global(*) { margin-bottom: .65rem; }
+	.agenda-row { padding: .75rem; display: flex; gap: .6rem; align-items: center; justify-content: space-between; border-top: 1px solid light-dark(#d5deea,var(--night-line)); overflow-wrap: anywhere; }
+	.agenda-row p { font-size: .9rem; margin-top: .2rem; }
+	.agenda-row button { flex-shrink: 0; min-height: 44px; }
+	.task-notes { white-space: pre-line; }
+	.modal-card { max-height: 90dvh; overflow-y: auto; }
+
 	:global(*) {
 		margin: 0;
 		padding: 0;
