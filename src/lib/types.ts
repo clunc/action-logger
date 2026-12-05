@@ -6,6 +6,8 @@ export type HistoryEntry = {
 	timestamp: string;
 	status?: 'done' | 'skipped' | 'in-progress' | 'scheduled';
 	occurrenceDate?: string;
+	recordedAt?: string | null;
+	isExtra?: boolean;
 };
 
 export type SubtaskEntry = {

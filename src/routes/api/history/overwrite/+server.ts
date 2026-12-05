@@ -8,14 +8,16 @@ const isValidEntry = (entry: unknown): entry is HistoryEntry => {
 
 	const candidate = entry as Record<string, unknown>;
 	return (
-		(candidate.taskId === undefined || typeof candidate.taskId === 'string') &&
+		(candidate.taskId == null || typeof candidate.taskId === 'string') &&
 		typeof candidate.task === 'string' &&
 		typeof candidate.subtaskNumber === 'number' &&
 		typeof candidate.durationSeconds === 'number' &&
 		typeof candidate.timestamp === 'string' &&
 		(candidate.status === undefined ||
 			candidate.status === 'done' ||
-			candidate.status === 'skipped')
+			candidate.status === 'skipped' || candidate.status === 'in-progress' || candidate.status === 'scheduled') &&
+		(candidate.recordedAt == null || typeof candidate.recordedAt === 'string') &&
+		(candidate.isExtra === undefined || typeof candidate.isExtra === 'boolean')
 	);
 };
 

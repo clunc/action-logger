@@ -1,23 +1,33 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import TaskCard from '$lib/components/TaskCard.svelte';
+	import DayNavigation from '$lib/components/DayNavigation.svelte';
+	import ExtraAction from '$lib/components/ExtraAction.svelte';
 	import HistoryList from '$lib/components/HistoryList.svelte';
-	import { appendHistory, deleteHistoryEntry, fetchHistory } from '$lib/api/history';
+	import { saveActionEntry, deleteHistoryEntry, fetchHistory } from '$lib/api/history';
 	import { createOneOffClient, deleteOneOffClient } from '$lib/api/oneOffs';
 	import { createRecurringClient } from '$lib/api/recurring';
-	import { createSession, todayString } from '$lib/tasks';
+	import { createSession } from '$lib/tasks';
 	import type { HistoryEntry, SessionTask, TaskTemplate, OneOffTask, RecurringTask } from '$lib/types';
 	import { isOverdueOneOff, isOverdueRecurring } from '$lib/overdue';
 	import { sortTemplatesByOverdue } from '$lib/taskSorting';
 	import type { PageData } from './$types';
-	import { invalidateAll } from '$app/navigation';
-	import { now, todayIsoString } from '$lib/date';
+	import { invalidateAll, replaceState } from '$app/navigation';
+	import { visibleOnDay } from '$lib/actionDay';
+	import { entryDay, entryTimes, loggingDay, now, shiftDay, toDateString, todayIsoString } from '$lib/date';
 
 	export let data: PageData;
 
 	let history: HistoryEntry[] = [];
 	let currentSession: SessionTask[] = [];
-	let pollInterval: ReturnType<typeof setInterval> | null = null;
+	let refreshedAt = now();
+	let today = toDateString(refreshedAt);
+	let selectedDay = today;
+	let fetchGeneration = 0;
+	let saving = false;
+	let historyLoaded = false;
+	$: dayLabel = selectedDay === today ? 'Today' : selectedDay;
+	$: asOf = selectedDay === today ? refreshedAt : new Date(selectedDay + 'T23:59:59');
 	let ready = false;
 	let loadError = '';
 	let templateVersion = data.templateVersion;
@@ -72,25 +82,13 @@
 		const emoji = task.pillar ? pillarEmojiMap[key] ?? task.pillarEmoji : task.pillarEmoji;
 		return { ...task, pillar: label, pillarEmoji: emoji };
 	};
-	const isOverdueWrapper = (task: TaskTemplate, hist: HistoryEntry[], isReady: boolean) =>
-		isOverdueTemplate(task, hist, isReady);
-	const isOverdueTemplate = (
-		task: TaskTemplate | SessionTask,
-		hist: HistoryEntry[] = history,
-		isReady = ready
-	) => {
-		if (task.isOneOff) {
-			return isOverdueOneOff(task.dueDate);
-		}
-		if (!task.recurrence) return false;
-		if (!isReady) return false;
+	function isOverdueTemplate(task: TaskTemplate, hist: HistoryEntry[], isReady: boolean, date: Date) {
+		if (task.isOneOff) return isOverdueOneOff(task.dueDate, date);
+		if (!task.recurrence || !isReady) return false;
 		return isOverdueRecurring({
-			recurrence: task.recurrence,
-			history: hist,
-			taskId: task.id,
-			taskName: task.name
+			recurrence: task.recurrence, history: hist, taskId: task.id, taskName: task.name, now: date
 		});
-	};
+	}
 	const recurringToTemplate = (task: RecurringTask): TaskTemplate => ({
 		id: `recurring-${task.id}`,
 		name: task.title,
@@ -121,315 +119,151 @@
 		}
 	}
 
-	$: {
-		if (pipelineSelect && pipelineSelect !== '__custom') {
-			newOneOff.pipeline = pipelineSelect;
-		} else if (pipelineSelect !== '__custom') {
-			newOneOff.pipeline = '';
-		}
-
-		if (pillarSelect && pillarSelect !== '__custom') {
-			newOneOff.pillar = pillarSelect;
-		} else if (pillarSelect !== '__custom') {
-			newOneOff.pillar = '';
-		}
+	function updateDayUrl() {
+		const url = new URL(window.location.href);
+		if (selectedDay === today) url.searchParams.delete('day');
+		else url.searchParams.set('day', selectedDay);
+		replaceState(url, {});
 	}
 
-	onMount(async () => {
-		try {
-			history = await fetchHistory();
-		} catch (error) {
-			console.error(error);
-			loadError = 'Could not load history. Changes will not be saved.';
-		} finally {
-			currentSession = createSession(allTemplates, history);
-			ready = true;
-			pollInterval = setInterval(syncHistory, 15000);
-			if (import.meta.env.DEV) {
-				startTemplateWatcher();
+	function selectDay(day: string) {
+		today = todayIsoString();
+		if (day > today || day === selectedDay) return;
+		selectedDay = day;
+		updateDayUrl();
+	}
+
+	function swipeDays(node: HTMLElement) {
+		let start: Touch | undefined;
+		function begin(event: TouchEvent) {
+			const target = event.target as Element;
+			start = !showOneOffModal && !showDeleteModal && event.touches.length === 1 && !target.closest('input, select, button, summary, a, textarea, form, [role=dialog], platform-theme-switch')
+				? event.touches[0] : undefined;
+		}
+		function end(event: TouchEvent) {
+			const touch = event.changedTouches[0];
+			if (!start || !touch) return;
+			const dx = touch.clientX - start.clientX;
+			const dy = touch.clientY - start.clientY;
+			start = undefined;
+			if (ready && !event.touches.length && Math.abs(dx) >= 60 && Math.abs(dx) > 2 * Math.abs(dy)) {
+				selectDay(shiftDay(selectedDay, dx > 0 ? -1 : 1));
 			}
 		}
-	});
+		function cancel() { start = undefined; }
+		node.addEventListener('touchstart', begin, { passive: true });
+		node.addEventListener('touchend', end, { passive: true });
+		node.addEventListener('touchcancel', cancel);
+		return { destroy() {
+			node.removeEventListener('touchstart', begin);
+			node.removeEventListener('touchend', end);
+			node.removeEventListener('touchcancel', cancel);
+		} };
+	}
 
-	onDestroy(() => {
-		if (pollInterval) clearInterval(pollInterval);
+	onMount(() => {
+		today = todayIsoString();
+		const requested = new URL(window.location.href).searchParams.get('day');
+		selectedDay = loggingDay(requested, today);
+		void syncHistory().then(() => {
+			if (requested && selectedDay === today) updateDayUrl();
+		});
+		const poll = setInterval(syncHistory, 15000);
+		const watcher = import.meta.env.DEV ? startTemplateWatcher() : null;
+		window.addEventListener('focus', syncHistory);
+		return () => {
+			++fetchGeneration;
+			clearInterval(poll);
+			if (watcher) clearInterval(watcher);
+			window.removeEventListener('focus', syncHistory);
+		};
 	});
 
 	async function syncHistory() {
+		if (saving) return;
+		const generation = ++fetchGeneration;
 		try {
 			const latest = await fetchHistory();
+			if (generation !== fetchGeneration) return;
+			refreshedAt = now();
+			const nextToday = toDateString(refreshedAt);
+			if (nextToday !== today) {
+				const follow = selectedDay === today && !latest.some(h =>
+					entryDay(h) === selectedDay && h.status === 'in-progress');
+				today = nextToday;
+				if (follow) selectedDay = nextToday;
+				updateDayUrl();
+			}
 			history = latest;
-			currentSession = mergeInProgressSession(createSession(allTemplates, history));
-		} catch (error) {
-			console.error('Failed to refresh history', error);
-			loadError = 'Could not refresh history from server.';
-		}
-	}
-
-	async function startSubtaskTimer(taskIdx: number, subtaskIdx: number) {
-		const task = currentSession[taskIdx];
-		const subtask = task.subtasks[subtaskIdx];
-		if (subtask.status === 'in-progress' || subtask.status === 'done' || subtask.status === 'skipped') return;
-
-		const allowNameFallback = currentSession.filter((t) => t.name === task.name).length === 1;
-		const todayIso = todayIsoString();
-		const startedAt = now().toISOString();
-		const prevHistory = [...history];
-		const prevTaskState = JSON.stringify(currentSession);
-
-		const matchesSubtask = (h: HistoryEntry) =>
-			h.subtaskNumber === subtask.subtaskNumber &&
-			((task.id && h.taskId === task.id) || (!task.id && h.taskId == null && h.task === task.name) || (allowNameFallback && h.task === task.name));
-
-		// Remove any scheduled placeholder for today.
-		history = history.filter(
-			(h) =>
-				!(
-					h.status === 'scheduled' &&
-					(h.occurrenceDate ?? h.timestamp.slice(0, 10)) === todayIso &&
-					matchesSubtask(h)
-				)
-		);
-
-		subtask.status = 'in-progress';
-		subtask.startedAt = startedAt;
-		subtask.completed = false;
-		subtask.timestamp = startedAt;
-
-		const entry: HistoryEntry = {
-			taskId: task.id,
-			task: task.name,
-			subtaskNumber: subtask.subtaskNumber,
-			durationSeconds: 0,
-			timestamp: startedAt,
-			status: 'in-progress',
-			occurrenceDate: task.dueDate ?? startedAt.slice(0, 10)
-		};
-
-		history = [entry, ...history];
-		currentSession = [...currentSession];
-
-		if (!loadError) {
-			try {
-				await appendHistory([entry]);
-			} catch (error) {
-				console.error(error);
-				loadError = 'Could not start action; reverted.';
-				history = prevHistory;
-				currentSession = JSON.parse(prevTaskState);
-			}
-		}
-	}
-
-	async function completeSubtask(taskIdx: number, subtaskIdx: number, status: 'done' | 'skipped' = 'done') {
-		const task = currentSession[taskIdx];
-		const subtask = task.subtasks[subtaskIdx];
-		if (status === 'done' && subtask.status === 'done') return;
-
-		const allowNameFallback = currentSession.filter((t) => t.name === task.name).length === 1;
-		const completionTime = now();
-		const timestamp = completionTime.toISOString();
-		const startedAtIso = subtask.startedAt ?? subtask.timestamp ?? timestamp;
-		const startedAtMs = new Date(startedAtIso).getTime();
-		const todayIso = todayIsoString();
-
-		const prevHistory = [...history];
-		const prevTaskState = JSON.stringify(currentSession);
-
-		const matchesSubtask = (h: HistoryEntry) =>
-			h.subtaskNumber === subtask.subtaskNumber &&
-			((task.id && h.taskId === task.id) || (!task.id && h.taskId == null && h.task === task.name) || (allowNameFallback && h.task === task.name));
-
-		const inProgressEntry = history.find((h) => h.status === 'in-progress' && matchesSubtask(h));
-		history = history.filter(
-			(h) =>
-				!(h.status === 'in-progress' && matchesSubtask(h)) &&
-				!(
-					h.status === 'scheduled' &&
-					(h.occurrenceDate ?? h.timestamp.slice(0, 10)) === todayIso &&
-					matchesSubtask(h)
-				)
-		);
-
-		const durationSeconds =
-			status === 'skipped'
-				? 0
-				: subtask.status === 'in-progress'
-					? Math.max(1, Math.round((completionTime.getTime() - startedAtMs) / 1000)) || 0
-					: subtask.durationSeconds || 0;
-
-		subtask.completed = status === 'done';
-		subtask.timestamp = timestamp;
-		subtask.durationSeconds = durationSeconds;
-		subtask.status = status;
-		subtask.startedAt = null;
-
-		const entry: HistoryEntry = {
-			taskId: task.id,
-			task: task.name,
-			subtaskNumber: subtask.subtaskNumber,
-			durationSeconds,
-			timestamp,
-			status,
-			occurrenceDate: task.dueDate ?? timestamp.slice(0, 10)
-		};
-
-		history = [entry, ...history];
-		currentSession = [...currentSession];
-
-		if (!loadError) {
-			try {
-				if (inProgressEntry) {
-					await deleteHistoryEntry({
-						taskId: inProgressEntry.taskId ?? undefined,
-						task: inProgressEntry.task,
-						subtaskNumber: inProgressEntry.subtaskNumber,
-						timestamp: inProgressEntry.timestamp
-					});
-				}
-				await appendHistory([entry]);
-				await syncHistory();
-			} catch (error) {
-				console.error(error);
-				loadError = status === 'done' ? 'Could not save action; reverted.' : 'Could not save skip; reverted.';
-				history = prevHistory;
-				currentSession = JSON.parse(prevTaskState);
-			}
-		}
-	}
-
-	async function undoSubtask(taskIdx: number, subtaskIdx: number) {
-		const task = currentSession[taskIdx];
-		const subtask = task.subtasks[subtaskIdx];
-		if (!subtask.timestamp) return;
-
-		const todayIso = todayIsoString();
-		const prevHistory = [...history];
-		const prevTaskState = JSON.stringify(currentSession);
-
-		const allowNameFallback = currentSession.filter((t) => t.name === task.name).length === 1;
-		const matchingHistory = history.find(
-			(h) =>
-				h.subtaskNumber === subtask.subtaskNumber &&
-				h.timestamp === subtask.timestamp &&
-				((task.id && h.taskId === task.id) ||
-					(!task.id && h.task === task.name) ||
-					(allowNameFallback && h.task === task.name))
-		);
-		const entryTaskId = matchingHistory?.taskId ?? task.id;
-
-		const entry = {
-			taskId: entryTaskId ?? undefined,
-			task: task.name,
-			subtaskNumber: subtask.subtaskNumber,
-			timestamp: subtask.timestamp
-		};
-
-		try {
-			await deleteHistoryEntry(entry);
+			historyLoaded = true;
 			loadError = '';
-		} catch (error) {
-			console.error(error);
-			loadError = 'Could not undo action; reverted.';
-			history = prevHistory;
-			currentSession = JSON.parse(prevTaskState);
-			return;
+		} catch {
+			if (generation === fetchGeneration) loadError = 'Could not refresh action history.';
+		} finally {
+			if (generation === fetchGeneration) ready = true;
 		}
-
-		const index = history.findIndex(
-				(h) =>
-					h.subtaskNumber === entry.subtaskNumber &&
-					h.timestamp === entry.timestamp &&
-					((entry.taskId && h.taskId === entry.taskId) ||
-						(!entry.taskId && h.taskId == null && h.task === entry.task) ||
-						(allowNameFallback && h.task === entry.task))
-		);
-
-		if (index !== -1) {
-			history.splice(index, 1);
-			history = [...history];
-		}
-
-		subtask.completed = false;
-		subtask.timestamp = null;
-		subtask.startedAt = null;
-		subtask.durationSeconds = 0;
-		subtask.status = 'pending';
-		const occurrenceDate = matchingHistory?.occurrenceDate ?? matchingHistory?.timestamp?.slice(0, 10);
-		const shouldRestoreScheduled = occurrenceDate === todayIso;
-		if (shouldRestoreScheduled) {
-			const hasScheduled = history.some(
-				(h) =>
-					h.status === 'scheduled' &&
-					h.subtaskNumber === subtask.subtaskNumber &&
-					((task.id && h.taskId === task.id) || (!task.id && h.taskId == null && h.task === task.name) || (allowNameFallback && h.task === task.name)) &&
-					(h.occurrenceDate ?? h.timestamp.slice(0, 10)) === todayIso
-			);
-			if (!hasScheduled) {
-				const scheduledEntry: HistoryEntry = {
-					taskId: task.id,
-					task: task.name,
-					subtaskNumber: subtask.subtaskNumber,
-					durationSeconds: 0,
-					timestamp: `${todayIso}T00:00:00.000Z`,
-					status: 'scheduled',
-					occurrenceDate: todayIso
-				};
-				history = [scheduledEntry, ...history];
-			}
-		}
-		currentSession = [...currentSession];
-
-		await syncHistory();
 	}
 
-	function mergeInProgressSession(newSession: SessionTask[]): SessionTask[] {
-		const nameCounts = newSession.reduce((acc, task) => {
-			acc[task.name] = (acc[task.name] ?? 0) + 1;
-			return acc;
-		}, {} as Record<string, number>);
+	async function changeHistory(change: () => Promise<HistoryEntry[]>) {
+		if (saving || !historyLoaded) return false;
+		saving = true;
+		++fetchGeneration;
+		try {
+			history = await change();
+			loadError = '';
+			return true;
+		} catch (error) {
+			try { history = await fetchHistory(); } catch { /* Keep the last confirmed state. */ }
+			loadError = error instanceof Error ? error.message : 'Could not save action.';
+			return false;
+		} finally {
+			saving = false;
+		}
+	}
 
-		return newSession.map((task) => {
-			const allowNameFallback = (nameCounts[task.name] ?? 1) === 1;
-			const current = currentSession.find(
-				(s) => (task.id && s.id === task.id) || (allowNameFallback && s.name === task.name)
-			);
-			if (!current) return task;
+	function setStatus(taskIdx: number, subtaskIdx: number, status: 'done' | 'skipped' | 'in-progress') {
+		const task = currentSession[taskIdx];
+		const subtask = task.subtasks[subtaskIdx];
+		const previous = subtask.status === 'scheduled' ? null : subtask.timestamp;
+		const instant = now();
+		const durationSeconds = status === 'done' && subtask.startedAt
+			? Math.max(1, Math.round((instant.getTime() - Date.parse(subtask.startedAt)) / 1000))
+			: 0;
+		const entry: HistoryEntry = {
+			taskId: task.id, task: task.name, subtaskNumber: subtask.subtaskNumber, durationSeconds,
+			status, ...entryTimes(selectedDay, instant)
+		};
+		return changeHistory(() => saveActionEntry(entry, previous));
+	}
 
-			const subtasks = task.subtasks.map((subtask) => {
-				const currentSubtask = current.subtasks.find((h) => h.subtaskNumber === subtask.subtaskNumber);
-				if (!currentSubtask) return subtask;
+	function addExtra(id: string, subtaskNumber: number, durationSeconds: number) {
+		const task = catalog.find(t => t.id === id);
+		if (!task) return Promise.resolve(false);
+		const instant = now();
+		const entry: HistoryEntry = {
+			taskId: id, task: task.name, subtaskNumber, durationSeconds, status: 'done',
+			...entryTimes(selectedDay, instant), recordedAt: instant.toISOString(), isExtra: true
+		};
+		return changeHistory(() => saveActionEntry(entry, null));
+	}
 
-				if (!subtask.completed && !currentSubtask.completed) {
-					const durationSeconds = Number.isFinite(currentSubtask.durationSeconds)
-						? currentSubtask.durationSeconds
-						: subtask.durationSeconds;
-					const mergedStatus =
-						subtask.status && subtask.status !== 'pending' ? subtask.status : currentSubtask.status;
-					return {
-						...subtask,
-						durationSeconds: durationSeconds || 0,
-						status: mergedStatus ?? subtask.status,
-						timestamp: subtask.timestamp ?? currentSubtask.timestamp ?? null,
-						startedAt: currentSubtask.startedAt ?? subtask.startedAt ?? null
-					};
-				}
-
-				return subtask;
-			});
-
-			return { ...task, subtasks };
+	function removeEntry(entry: HistoryEntry) {
+		return changeHistory(async () => {
+			await deleteHistoryEntry(entry);
+			return history.filter(h => h !== entry);
 		});
 	}
 
-	$: todaysHistory = history.filter((entry) => {
-		const entryDate = entry.occurrenceDate ?? entry.timestamp.slice(0, 10);
-		return (
-			new Date(entryDate).toDateString() === todayString() &&
-			entry.status !== 'scheduled'
-		);
-	});
+	function undoSubtask(taskIdx: number, subtaskIdx: number) {
+		const task = currentSession[taskIdx];
+		const subtask = task.subtasks[subtaskIdx];
+		const entry = selectedHistory.find(h => !h.isExtra && h.timestamp === subtask.timestamp &&
+			h.subtaskNumber === subtask.subtaskNumber && (h.taskId ? h.taskId === task.id : h.task === task.name));
+		if (entry) void removeEntry(entry);
+	}
 
+	$: selectedHistory = history.filter(h => entryDay(h) === selectedDay && h.status !== 'scheduled')
+		.sort((a, b) => Date.parse(b.recordedAt ?? b.timestamp) - Date.parse(a.recordedAt ?? a.timestamp));
 	$: totalSubtasks = currentSession.reduce((sum, task) => sum + task.subtasks.length, 0);
 	$: completedSubtasks = currentSession.reduce(
 		(sum, task) => sum + task.subtasks.filter((subtask) => subtask.completed).length,
@@ -442,31 +276,21 @@
 	$: activeSession = sessionIndexed.filter(({ task }) => !isTaskDone(task));
 	$: doneSession = sessionIndexed.filter(({ task }) => isTaskDone(task));
 
-	const calculateStreak = (entries: HistoryEntry[]) => {
-		const timestamps = entries
-			.map((entry) => new Date(entry.timestamp).getTime())
-			.filter((ts) => !Number.isNaN(ts));
-		if (timestamps.length === 0) return { count: 0, hasToday: false };
-
-		const datesWithEntries = new Set(
-			timestamps.map((ts) => new Date(ts).toDateString())
-		);
-
-		const latestTs = Math.max(...timestamps);
-		const cursor = new Date(latestTs);
-		let streak = 0;
-
-		while (datesWithEntries.has(cursor.toDateString())) {
-			streak += 1;
-			cursor.setDate(cursor.getDate() - 1);
+	function streakLength(days: Set<string>, day: string) {
+		let cursor = days.has(day) ? day : shiftDay(day, -1);
+		let count = 0;
+		while (days.has(cursor)) {
+			count++;
+			cursor = shiftDay(cursor, -1);
 		}
+		return count;
+	}
 
-		return { count: streak, hasToday: datesWithEntries.has(todayString()) };
-	};
-
-	$: streakInfo = calculateStreak(history);
-	$: streakDays = streakInfo.count;
-	$: streakHasToday = streakInfo.hasToday;
+	$: completedDays = new Set(history.filter(h => !h.status || h.status === 'done').map(entryDay));
+	$: streakHasToday = completedDays.has(selectedDay);
+	$: streakDays = streakLength(completedDays, selectedDay);
+	$: monthlyAccordance = Math.round(100 * [...completedDays].filter(day =>
+		day.startsWith(selectedDay.slice(0, 7)) && day <= selectedDay).length / Number(selectedDay.slice(-2)));
 	$: pillarEmojiMap = {
 		...serverPillarEmojiMap,
 		...Object.fromEntries(
@@ -490,22 +314,21 @@
 			dueDate: task.scheduled_for
 		})
 	);
+	$: catalog = [...baseTemplates, ...recurringTasks.map(recurringToTemplate), ...oneOffTemplates];
+	$: recurringCreated = new Map(recurringTasks.map(t => [`recurring-${t.id}`, toDateString(new Date(t.created_at))]));
 	$: allTemplates = sortTemplatesByOverdue(
-		[...baseTemplates, ...oneOffTemplates],
-		history,
-		ready,
-		isOverdueWrapper
+		catalog.filter(task => visibleOnDay(task, selectedDay, history, recurringCreated)), history, ready,
+		(task, hist, isReady) => isOverdueTemplate(task, hist, isReady, asOf)
 	);
 	$: oneOffRecurrenceLabels = Object.fromEntries(
 		oneOffs.map((task) => {
 			const key = `oneoff-${task.id}`;
 			if (!task.scheduled_for) return [key, 'One-off'];
-			const todayIso = todayIsoString();
-			const isToday = task.scheduled_for === todayIso;
+			const isToday = task.scheduled_for === today;
 			return [key, isToday ? 'One-off (today)' : `One-off (due ${task.scheduled_for})`];
 		})
 	);
-	$: subtaskLabelsMap = allTemplates.reduce((acc, task) => {
+	$: subtaskLabelsMap = catalog.reduce((acc, task) => {
 		const labels = task.subtaskLabels ?? [];
 		const key = templateKey(task);
 		acc[key] = labels;
@@ -514,7 +337,6 @@
 		}
 		return acc;
 	}, {} as Record<string, string[] | undefined>);
-	const shouldShowSkip = (task: TaskTemplate | SessionTask) => isOverdueTemplate(task, history, ready);
 	$: recurrenceLabels = allTemplates.reduce((acc, task) => {
 		const key = templateKey(task);
 		acc[key] = oneOffRecurrenceLabels[key] ?? formatRecurrence(task.recurrence);
@@ -539,29 +361,7 @@
 			] as string[]
 		)
 	);
-	$: if (ready) {
-		currentSession = mergeInProgressSession(createSession(allTemplates, history));
-	}
-
-	const calculateMonthlyAccordance = (entries: HistoryEntry[]) => {
-		const today = now();
-		const year = today.getFullYear();
-		const month = today.getMonth();
-		const daysSoFar = today.getDate();
-
-		if (daysSoFar === 0) return 0;
-
-		const datesWithEntries = new Set(
-			entries
-				.map((entry) => new Date(entry.timestamp))
-				.filter((d) => d.getFullYear() === year && d.getMonth() === month)
-				.map((d) => d.toDateString())
-		);
-
-		return Math.round((datesWithEntries.size / daysSoFar) * 100);
-	};
-
-	$: monthlyAccordance = calculateMonthlyAccordance(history);
+	$: currentSession = createSession(allTemplates, history, selectedDay);
 
 	function validateOneOff() {
 		const trimmedTitle = newOneOff.title.trim();
@@ -632,13 +432,11 @@
 			if (newOneOffKind === 'recurring') {
 				const createdRecurring = await createRecurringClient(payload);
 				recurringTasks = [createdRecurring, ...recurringTasks];
-				baseTemplates = [recurringToTemplate(createdRecurring), ...baseTemplates];
 			} else {
 				const created = await createOneOffClient(payload);
 				oneOffs = [created, ...oneOffs];
 			}
 
-			currentSession = mergeInProgressSession(createSession(allTemplates, history));
 			newOneOff = {
 				title: '',
 				type: 'operational',
@@ -669,6 +467,7 @@
 
 	function openOneOffModal() {
 		createError = '';
+		oneOffDueDate = selectedDay;
 		showOneOffModal = true;
 	}
 
@@ -691,7 +490,7 @@
 
 	async function confirmDeleteModal() {
 		if (!deleteTargetId) return;
-		await deleteOneOff(deleteTargetId, deleteTargetName);
+		await deleteOneOff(deleteTargetId);
 		closeDeleteModal();
 	}
 
@@ -702,39 +501,12 @@
 		}
 	}
 
-	async function deleteOneOff(oneOffId: number | undefined, taskName: string) {
-		if (!oneOffId) return;
-		const target = oneOffs.find((o) => o.id === oneOffId);
-		if (!target) return;
-		const prevOneOffs = [...oneOffs];
-		const prevSession = JSON.stringify(currentSession);
-		const updatedOneOffs = oneOffs.filter((o) => o.id !== oneOffId);
-		const updatedTemplates = [
-			...baseTemplates,
-			...updatedOneOffs.map<TaskTemplate>((task) => ({
-				id: `oneoff-${task.id}`,
-				name: task.title,
-				defaultDurationSeconds: 0,
-				subtaskLabels: [''],
-				pillar: task.pillar,
-				pillarEmoji: task.pillar ? pillarEmojiMap[task.pillar.toLowerCase()] : undefined,
-				priority: task.priority,
-				recurrence: { frequency: 'daily' as const },
-				isOneOff: true,
-				oneOffId: task.id,
-				dueDate: task.scheduled_for
-			}))
-		];
-
-		oneOffs = updatedOneOffs;
-		currentSession = createSession(updatedTemplates, history);
+	async function deleteOneOff(oneOffId: number) {
 		try {
 			await deleteOneOffClient(oneOffId);
-		} catch (error) {
-			console.error(error);
-			loadError = 'Could not delete task; restored.';
-			oneOffs = prevOneOffs;
-			currentSession = JSON.parse(prevSession);
+			oneOffs = oneOffs.filter(o => o.id !== oneOffId);
+		} catch {
+			loadError = 'Could not delete task.';
 		}
 	}
 
@@ -769,8 +541,8 @@
 		return 'Recurring';
 	}
 
-	async function startTemplateWatcher() {
-		const watcher = setInterval(async () => {
+	function startTemplateWatcher() {
+		return setInterval(async () => {
 			try {
 				const res = await fetch('/api/task-template-version', { cache: 'no-store' });
 				if (!res.ok) return;
@@ -784,7 +556,6 @@
 			}
 		}, 2000);
 
-		onDestroy(() => clearInterval(watcher));
 	}
 </script>
 
@@ -792,7 +563,7 @@
 	<title>Action Logger</title>
 </svelte:head>
 
-<div class="page">
+<div class="page" use:swipeDays>
 	<nav class="navbar">
 		<h1>📋 Action Logger</h1>
 			<div class="badges">
@@ -815,11 +586,12 @@
 	{:else}
 		<div class="content">
 			{#if loadError}
-				<div class="alert">{loadError}</div>
+				<div class="alert" role="alert">{loadError}</div>
 			{/if}
+			<DayNavigation day={selectedDay} {today} onSelect={selectDay} />
 			<section class="summary">
 				<div class="summary-card">
-					<div class="summary-label">Today</div>
+					<div class="summary-label">{dayLabel}</div>
 					<div class="summary-value">{completionPercent}%</div>
 					<div class="summary-sub">
 						{completedSubtasks} / {totalSubtasks} actions
@@ -829,13 +601,13 @@
 			<div class="summary-label">Streak</div>
 			<div class="summary-value">{streakDays}</div>
 			<div class="summary-sub">
-				{streakHasToday ? 'On fire' : 'Finish today to keep it lit'}
+				{streakHasToday ? 'On fire' : 'No completion this day'}
 			</div>
 		</div>
 				<div class="summary-card">
 					<div class="summary-label">Monthly Accordance</div>
 					<div class="summary-value">{monthlyAccordance}%</div>
-					<div class="summary-sub">This month so far</div>
+					<div class="summary-sub">Through {dayLabel.toLowerCase()}</div>
 				</div>
 			</section>
 			<button class="oneoff-add-button" type="button" on:click={openOneOffModal}>
@@ -848,7 +620,7 @@
 					<span class="section-count">{activeSession.length}</span>
 				</div>
 				{#if activeSession.length === 0}
-					<p class="section-empty">All done. Nothing left for today.</p>
+					<p class="section-empty">No active actions for this day.</p>
 				{:else}
 					{#each activeSession as entry (templateKey(entry.task) + '-' + entry.taskIdx)}
 						<TaskCard
@@ -856,14 +628,14 @@
 							taskIdx={entry.taskIdx}
 							recurrenceLabel={recurrenceLabels[templateKey(entry.task)] ?? 'Recurring'}
 							isOneOff={Boolean(entry.task.isOneOff)}
-							overdue={shouldShowSkip(entry.task)}
+							overdue={isOverdueTemplate(entry.task, history, ready, asOf)}
 							pillarLabel={entry.task.pillar}
 							pillarEmoji={entry.task.pillarEmoji}
-							onStartSubtask={startSubtaskTimer}
-							onCompleteSubtask={completeSubtask}
+							onStartSubtask={(i, j) => setStatus(i, j, 'in-progress')}
+							onCompleteSubtask={(i, j) => setStatus(i, j, 'done')}
 							onUndoSubtask={undoSubtask}
-							onSkipSubtask={(idx, subIdx) => completeSubtask(idx, subIdx, 'skipped')}
-							showSkip={shouldShowSkip(entry.task)}
+							onSkipSubtask={(idx, subIdx) => setStatus(idx, subIdx, 'skipped')}
+							showSkip={isOverdueTemplate(entry.task, history, ready, asOf)}
 							onDelete={
 								entry.task.oneOffId
 									? () => openDeleteModal(entry.task.oneOffId as number, entry.task.name)
@@ -888,14 +660,14 @@
 							taskIdx={entry.taskIdx}
 							recurrenceLabel={recurrenceLabels[templateKey(entry.task)] ?? 'Recurring'}
 							isOneOff={Boolean(entry.task.isOneOff)}
-							overdue={shouldShowSkip(entry.task)}
+							overdue={isOverdueTemplate(entry.task, history, ready, asOf)}
 							pillarLabel={entry.task.pillar}
 							pillarEmoji={entry.task.pillarEmoji}
-							onStartSubtask={startSubtaskTimer}
-							onCompleteSubtask={completeSubtask}
+							onStartSubtask={(i, j) => setStatus(i, j, 'in-progress')}
+							onCompleteSubtask={(i, j) => setStatus(i, j, 'done')}
 							onUndoSubtask={undoSubtask}
-							onSkipSubtask={(idx, subIdx) => completeSubtask(idx, subIdx, 'skipped')}
-							showSkip={shouldShowSkip(entry.task)}
+							onSkipSubtask={(idx, subIdx) => setStatus(idx, subIdx, 'skipped')}
+							showSkip={isOverdueTemplate(entry.task, history, ready, asOf)}
 							onDelete={
 								entry.task.oneOffId
 									? () => openDeleteModal(entry.task.oneOffId as number, entry.task.name)
@@ -906,7 +678,12 @@
 				{/if}
 			</section>
 
-			<HistoryList entries={todaysHistory} subtaskLabelsMap={subtaskLabelsMap} />
+			{#key selectedDay}
+				{#if catalog.length}
+					<ExtraAction templates={catalog} {dayLabel} onLog={addExtra} />
+				{/if}
+			{/key}
+			<HistoryList entries={selectedHistory} {dayLabel} {subtaskLabelsMap} onRemoveExtra={removeEntry} />
 		</div>
 	{/if}
 
@@ -928,7 +705,7 @@
 				on:keydown|stopPropagation
 			>
 				<header class="modal-header">
-					<h3>Add today’s one-off action</h3>
+					<h3>Add task</h3>
 					<button class="icon-btn" type="button" on:click={closeOneOffModal} aria-label="Close dialog">
 						✕
 					</button>
@@ -985,7 +762,7 @@
 					<label>
 						<span>Kind</span>
 						<select bind:value={newOneOffKind}>
-							<option value="one-off">One-off (today)</option>
+							<option value="one-off">One-off</option>
 							<option value="recurring">Recurring</option>
 						</select>
 					</label>

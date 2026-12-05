@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { readHistory, replaceHistory, appendHistory } from '$lib/server/historyStore';
+import { readHistory, replaceHistory, appendHistory, updateHistory, saveAction, HistoryConflict } from '$lib/server/historyStore';
 import type { HistoryEntry } from '$lib/types';
 
 const toHistoryArray = (payload: unknown): HistoryEntry[] => {
@@ -31,7 +31,9 @@ const matches = (entry: HistoryEntry, crit: Partial<HistoryEntry>) =>
 	(crit.subtaskNumber === undefined || entry.subtaskNumber === crit.subtaskNumber) &&
 	(crit.timestamp === undefined || entry.timestamp === crit.timestamp) &&
 	(crit.occurrenceDate === undefined || entry.occurrenceDate === crit.occurrenceDate) &&
-	(crit.status === undefined || entry.status === crit.status);
+	(crit.status === undefined || entry.status === crit.status) &&
+	(crit.isExtra === undefined || Boolean(entry.isExtra) === crit.isExtra) &&
+	(crit.recordedAt === undefined || (entry.recordedAt ?? null) === crit.recordedAt);
 
 export const GET: RequestHandler = async () => {
 	const history = await readHistory();
@@ -59,6 +61,34 @@ export const POST: RequestHandler = async ({ request }) => {
 	return json({ ok: true, count: entries.length });
 };
 
+// Compare and replace only the selected day's regular status. Extras are independent events.
+export const PATCH: RequestHandler = async ({ request }) => {
+	const payload = await request.json().catch(() => null);
+	const entry = payload?.entry;
+	const previous = payload?.previousTimestamp;
+	if (!entry || typeof entry.task !== 'string' || typeof entry.taskId !== 'string' ||
+		!Number.isInteger(entry.subtaskNumber) || entry.subtaskNumber < 1 ||
+		!Number.isInteger(entry.durationSeconds) || entry.durationSeconds < 0 ||
+		!['done','skipped','in-progress'].includes(entry.status) ||
+		typeof entry.timestamp !== 'string' || !Number.isFinite(Date.parse(entry.timestamp)) ||
+		typeof entry.occurrenceDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.occurrenceDate) ||
+		!Number.isFinite(Date.parse(entry.occurrenceDate)) ||
+		new Date(entry.occurrenceDate).toISOString().slice(0, 10) !== entry.occurrenceDate ||
+		(entry.recordedAt != null && (typeof entry.recordedAt !== 'string' || !Number.isFinite(Date.parse(entry.recordedAt)))) ||
+		(entry.isExtra !== undefined && typeof entry.isExtra !== 'boolean') ||
+		(entry.isExtra && (entry.status !== 'done' || !entry.recordedAt)) ||
+		(previous !== null && typeof previous !== 'string')) {
+		return json({ error: 'Invalid action entry' }, { status: 400 });
+	}
+	try {
+		const history = await saveAction(entry, previous);
+		return json({ history });
+	} catch (error) {
+		if (error instanceof HistoryConflict) return json({ error: 'Action changed in another session' }, { status: 409 });
+		throw error;
+	}
+};
+
 export const DELETE: RequestHandler = async ({ request }) => {
 	const body = (await request.json().catch(() => [])) as unknown;
 	const entry = (body as any)?.entry;
@@ -69,9 +99,11 @@ export const DELETE: RequestHandler = async ({ request }) => {
 		return json({ ok: false, message: 'No delete criteria provided' }, { status: 400 });
 	}
 
-	const all = await readHistory();
-	const filtered = all.filter((entry) => !criteriaList.some((crit) => matches(entry, crit)));
-	const removed = all.length - filtered.length;
-	await replaceHistory(filtered);
+	let removed = 0;
+	await updateHistory(all => {
+		const retained = all.filter(entry => !criteriaList.some(crit => matches(entry, crit)));
+		removed = all.length - retained.length;
+		return retained;
+	});
 	return json({ ok: true, removed });
 };

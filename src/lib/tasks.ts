@@ -1,12 +1,12 @@
 import type { HistoryEntry, SubtaskEntry, SessionTask, TaskTemplate } from './types';
-import { todayDisplayString } from './date';
+import { entryDay, todayDisplayString, todayIsoString } from './date';
 
 export const DEFAULT_SUBTASK_SECONDS = 65;
 
 export const todayString = () => todayDisplayString();
 
-export function createSession(template: TaskTemplate[], history: HistoryEntry[]): SessionTask[] {
-	const today = todayString();
+export function createSession(template: TaskTemplate[], history: HistoryEntry[], day = todayIsoString()): SessionTask[] {
+	const entries = history.filter((entry) => !entry.isExtra && entryDay(entry) === day);
 	const nameCounts = template.reduce((acc, task) => {
 		acc[task.name] = (acc[task.name] ?? 0) + 1;
 		return acc;
@@ -19,13 +19,11 @@ export function createSession(template: TaskTemplate[], history: HistoryEntry[])
 		const totalSubtasks = Math.max(1, taskTemplate.subtaskLabels?.length ?? 1);
 		const subtasks: SubtaskEntry[] = Array.from({ length: totalSubtasks }, (_, idx) => {
 			const subtaskNumber = idx + 1;
-			const todaysLog = history.find(
-				(h) =>
-					((taskTemplate.id && h.taskId === taskTemplate.id) ||
-						(allowNameFallback && h.task === taskTemplate.name)) &&
-					h.subtaskNumber === subtaskNumber &&
-					new Date(h.timestamp).toDateString() === today
-			);
+			const matches = (entry: HistoryEntry) => entry.subtaskNumber === subtaskNumber &&
+				((taskTemplate.id && entry.taskId === taskTemplate.id) ||
+					(!entry.taskId && allowNameFallback && entry.task === taskTemplate.name));
+			const todaysLog = entries.find((h) => h.status !== 'scheduled' && matches(h)) ??
+				entries.find(matches);
 
 			if (todaysLog) {
 				const status = todaysLog.status ?? 'done';
@@ -38,7 +36,7 @@ export function createSession(template: TaskTemplate[], history: HistoryEntry[])
 					durationSeconds: todaysLog.durationSeconds,
 					completed: isDone,
 					timestamp: todaysLog.timestamp,
-					startedAt: isInProgress ? todaysLog.timestamp : null,
+					startedAt: isInProgress ? todaysLog.recordedAt ?? todaysLog.timestamp : null,
 					status: isInProgress
 						? 'in-progress'
 						: isDone

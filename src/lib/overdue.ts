@@ -1,5 +1,5 @@
 import type { HistoryEntry, RecurrenceRule } from '$lib/types';
-import { now as currentNow } from './date';
+import { entryDay, now as currentNow, toDateString } from './date';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const dailyGraceHours = 6; // show daily overdue near end-of-day only, never the next morning
@@ -18,7 +18,7 @@ const weekdayOrder: Record<string, number> = {
 	Sat: 6
 };
 
-const isoDate = (date: Date) => date.toISOString().slice(0, 10);
+const isoDate = toDateString;
 
 const resolveNow = (override?: Date) => (override ? override : currentNow());
 
@@ -48,9 +48,9 @@ const hasCompletionOnDate = (
 	history.some(
 		(entry) =>
 			matchesTask(entry, taskId, taskName) &&
-			entry.status !== undefined &&
-			entry.status !== 'scheduled' &&
-			(entry.occurrenceDate ?? entry.timestamp.slice(0, 10)) === targetIso
+			!entry.isExtra &&
+			(entry.status === undefined || entry.status === 'done' || entry.status === 'skipped') &&
+			entryDay(entry) === targetIso
 	);
 
 const clampDay = (year: number, monthIndex: number, day: number) => {

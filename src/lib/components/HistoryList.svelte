@@ -2,6 +2,8 @@
 	import type { HistoryEntry } from '$lib/types';
 	import { formatTimestamp } from '$lib/tasks';
 
+export let dayLabel = 'Today';
+export let onRemoveExtra: (entry: HistoryEntry) => void;
 export let entries: HistoryEntry[] = [];
 export let subtaskLabelsMap: Record<string, string[] | undefined> = {};
 
@@ -15,13 +17,16 @@ const formatEntryLabel = (entry: HistoryEntry) => {
 
 {#if entries.length > 0}
 	<section class="history-section">
-		<div class="history-title">Today's Actions</div>
+		<div class="history-title">{dayLabel} · Actions</div>
 		{#each entries as entry}
 			<article class="history-card">
 				<div class="history-header">
-					<span class="history-exercise">{formatEntryLabel(entry)}</span>
+					<span class="history-exercise">{formatEntryLabel(entry)}{entry.isExtra ? ' · Extra' : ''}</span>
 					<span class="history-date">{formatTimestamp(entry.timestamp)}</span>
 				</div>
+				{#if entry.recordedAt}
+					<div class="entry-time">Recorded {new Date(entry.recordedAt).toLocaleString()}</div>
+				{/if}
 				<div class="history-set">
 					{#if entry.status === 'skipped'}
 						Skipped
@@ -33,12 +38,17 @@ const formatEntryLabel = (entry: HistoryEntry) => {
 						Completed
 					{/if}
 				</div>
+				{#if entry.isExtra}
+					<button type="button" on:click={() => onRemoveExtra(entry)}>Undo extra action</button>
+				{/if}
 			</article>
 		{/each}
 	</section>
 {/if}
 
 <style>
+	.entry-time { font-size: .85rem; margin-bottom: .35rem; }
+	button { min-height: 44px; padding: 0 .75rem; cursor: pointer; }
 	.history-section {
 		margin-top: 30px;
 	}

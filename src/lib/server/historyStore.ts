@@ -1,351 +1,189 @@
-import { promises as fs } from 'fs';
-import path from 'path';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import type { HistoryEntry } from '$lib/types';
 import { DEFAULT_DATA_DIR, FALLBACK_DATA_DIR } from '$lib/env';
+import { entryDay } from '$lib/date';
 
 const JSON_FILE = path.join(FALLBACK_DATA_DIR, 'history.json');
-
-let Database: any = null;
 let sqliteLoadError: unknown = null;
+let sqliteAvailable = false;
+const driver = import('better-sqlite3').then(({ default: Database }) => {
+	const probe = new Database(':memory:');
+	probe.close();
+	sqliteAvailable = true;
+	return Database;
+}).catch((error) => {
+	sqliteLoadError = error;
+	console.error('historyStore: using JSON storage', error);
+	return null;
+});
 
-// Try to load the native driver at startup. If it fails (platform restrictions),
-// we fall back to a JSON file store so the app keeps working.
-(async () => {
+type Db = InstanceType<NonNullable<Awaited<typeof driver>>>;
+type StoredEntry = Omit<HistoryEntry, 'isExtra'> & { isExtra?: boolean | number };
+const fields = 'taskId, task, subtaskNumber, durationSeconds, timestamp, occurrenceDate, status, recordedAt, isExtra';
+const createTable = `CREATE TABLE history (
+	taskId TEXT, task TEXT NOT NULL, subtaskNumber INTEGER NOT NULL, durationSeconds INTEGER NOT NULL,
+	timestamp TEXT NOT NULL, occurrenceDate TEXT, status TEXT NOT NULL DEFAULT 'done',
+	recordedAt TEXT, isExtra INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (taskId, task, subtaskNumber, timestamp)
+)`;
+
+async function databaseFile() {
+	let dir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : DEFAULT_DATA_DIR;
 	try {
-		const mod = await import('better-sqlite3');
-		Database = (mod as any).default ?? mod;
-	} catch (error) {
-		sqliteLoadError = error;
-		console.error('historyStore: better-sqlite3 unavailable, using JSON store', error);
+		await fs.mkdir(dir, { recursive: true });
+	} catch {
+		dir = FALLBACK_DATA_DIR;
+		await fs.mkdir(dir, { recursive: true });
 	}
-})();
-
-function getDataPaths() {
-	const baseDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : DEFAULT_DATA_DIR;
-	const primary = { dir: baseDir, dbFile: path.join(baseDir, 'actions.db') };
-	const legacy = { dir: baseDir, dbFile: path.join(baseDir, 'stretch.db') };
-	return { primary, legacy };
+	const legacy = path.join(dir, 'stretch.db');
+	return fs.access(legacy).then(() => legacy, () => path.join(dir, 'actions.db'));
 }
 
-async function ensureDbFile() {
-	const { primary, legacy } = getDataPaths();
-	try {
-		await fs.mkdir(primary.dir, { recursive: true });
-		// Reuse legacy file if it exists; otherwise use the new actions.db
-		const targetFile = await fs
-			.access(legacy.dbFile)
-			.then(() => legacy.dbFile)
-			.catch(async () => {
-				await fs.access(primary.dbFile).catch(async () => {
-					await fs.writeFile(primary.dbFile, '');
-				});
-				return primary.dbFile;
-			});
-
-		return { dir: primary.dir, dbFile: targetFile };
-	} catch (error) {
-		console.error('historyStore: primary data dir failed, using fallback', error);
-		const fallbackLegacy = path.join(FALLBACK_DATA_DIR, 'stretch.db');
-		const fallback = { dir: FALLBACK_DATA_DIR, dbFile: path.join(FALLBACK_DATA_DIR, 'actions.db') };
-		await fs.mkdir(fallback.dir, { recursive: true });
-		const targetFile = await fs
-			.access(fallbackLegacy)
-			.then(() => fallbackLegacy)
-			.catch(async () => {
-				await fs.access(fallback.dbFile).catch(async () => {
-					await fs.writeFile(fallback.dbFile, '');
-				});
-				return fallback.dbFile;
-			});
-		return { dir: fallback.dir, dbFile: targetFile };
-	}
-}
-
-function initDb(dbFile: string) {
-	if (!Database) {
-		throw new Error('Database driver not loaded');
-	}
-
-	const db = new Database(dbFile);
-	db.pragma('journal_mode = WAL');
-	ensureHistoryTable(db);
-	return db;
-}
-
-function ensureHistoryTable(db: any) {
-	const hasTable = db
-		.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='history'`)
-		.get();
-	if (!hasTable) {
-		db.exec(`
-			CREATE TABLE history (
-				taskId TEXT,
-				task TEXT NOT NULL,
-				subtaskNumber INTEGER NOT NULL,
-				durationSeconds INTEGER NOT NULL,
-				timestamp TEXT NOT NULL,
-				occurrenceDate TEXT,
-				status TEXT NOT NULL DEFAULT 'done',
-				PRIMARY KEY (taskId, task, subtaskNumber, timestamp)
-			)
-		`);
-		db.exec(`UPDATE history SET occurrenceDate = substr(timestamp, 1, 10)`);
+function ensureHistoryTable(db: Db) {
+	const columns = new Set((db.prepare('PRAGMA table_info(history)').all() as { name: string }[]).map(c => c.name));
+	if (!columns.size) {
+		db.exec(createTable);
 		return;
 	}
-
-	const columns = db.prepare(`PRAGMA table_info(history)`).all() as { name: string }[];
-	const hasTask = columns.some((c) => c.name === 'task');
-	const hasSubtask = columns.some((c) => c.name === 'subtaskNumber');
-	const hasTaskId = columns.some((c) => c.name === 'taskId');
-	const hasStatus = columns.some((c) => c.name === 'status');
-	const hasOccurrence = columns.some((c) => c.name === 'occurrenceDate');
-
-	if (hasTask && hasSubtask && hasTaskId && hasStatus && hasOccurrence) return;
-
-	const hasStretch = columns.some((c) => c.name === 'stretch');
-	const hasHold = columns.some((c) => c.name === 'holdNumber');
-
-	db.exec(`ALTER TABLE history RENAME TO history_legacy`);
-	db.exec(`
-		CREATE TABLE history (
-			taskId TEXT,
-			task TEXT NOT NULL,
-			subtaskNumber INTEGER NOT NULL,
-			durationSeconds INTEGER NOT NULL,
-			timestamp TEXT NOT NULL,
-			occurrenceDate TEXT,
-			status TEXT NOT NULL DEFAULT 'done',
-			PRIMARY KEY (taskId, task, subtaskNumber, timestamp)
-		)
-	`);
-	if (hasTask && hasSubtask) {
-		db.exec(`
-			INSERT INTO history (taskId, task, subtaskNumber, durationSeconds, timestamp, occurrenceDate, status)
-			SELECT NULL, task, subtaskNumber, durationSeconds, timestamp, substr(timestamp, 1, 10), 'done' FROM history_legacy
-		`);
-	} else if (hasStretch && hasHold) {
-		db.exec(`
-			INSERT INTO history (taskId, task, subtaskNumber, durationSeconds, timestamp, occurrenceDate, status)
-			SELECT NULL, stretch, holdNumber, durationSeconds, timestamp, substr(timestamp, 1, 10), 'done' FROM history_legacy
-		`);
+	if (!columns.has('task') || !columns.has('subtaskNumber') || !columns.has('taskId')) {
+		const old = (field: string, fallback: string) => columns.has(field) ? field : fallback;
+		db.exec('ALTER TABLE history RENAME TO history_legacy');
+		db.exec(createTable);
+		db.exec(`INSERT INTO history (${fields})
+			SELECT ${old('taskId', 'NULL')}, ${old('task','stretch')}, ${old('subtaskNumber','holdNumber')},
+				durationSeconds, timestamp, ${old('occurrenceDate','NULL')},
+				${old('status',"'done'")}, ${old('recordedAt','NULL')}, ${old('isExtra','0')} FROM history_legacy`);
+		db.exec('DROP TABLE history_legacy');
+		return;
 	}
-	db.exec(`DROP TABLE history_legacy`);
+	if (!columns.has('status')) db.exec("ALTER TABLE history ADD COLUMN status TEXT NOT NULL DEFAULT 'done'");
+	if (!columns.has('occurrenceDate')) db.exec('ALTER TABLE history ADD COLUMN occurrenceDate TEXT');
+	if (!columns.has('recordedAt')) db.exec('ALTER TABLE history ADD COLUMN recordedAt TEXT');
+	if (!columns.has('isExtra')) db.exec('ALTER TABLE history ADD COLUMN isExtra INTEGER NOT NULL DEFAULT 0');
+}
 
-	if (!hasOccurrence) {
-		db.exec(`UPDATE history SET occurrenceDate = substr(timestamp, 1, 10) WHERE occurrenceDate IS NULL OR occurrenceDate = ''`);
+async function openDb() {
+	const Database = await driver;
+	if (!Database) return null;
+	const db = new Database(await databaseFile());
+	try {
+		db.pragma('journal_mode = WAL');
+		db.transaction(() => ensureHistoryTable(db)).immediate();
+		return db;
+	} catch (error) {
+		db.close();
+		throw error;
 	}
 }
 
-async function readHistoryJson(): Promise<HistoryEntry[]> {
+function normalize(row: StoredEntry & { stretch?: string; holdNumber?: number }): HistoryEntry {
+	return {
+		taskId: row.taskId ?? null, task: row.task ?? row.stretch ?? '',
+		subtaskNumber: Number(row.subtaskNumber ?? row.holdNumber), durationSeconds: Number(row.durationSeconds) || 0,
+		timestamp: row.timestamp, occurrenceDate: entryDay(row),
+		status: row.status ?? 'done', recordedAt: row.recordedAt ?? null, isExtra: Boolean(row.isExtra)
+	};
+}
+
+async function readJson(): Promise<HistoryEntry[]> {
 	try {
-		await fs.mkdir(FALLBACK_DATA_DIR, { recursive: true });
-		const raw = await fs.readFile(JSON_FILE, 'utf8').catch(() => '[]');
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed)
-			? (parsed as any[]).map((entry) => ({
-					taskId: (entry as any).taskId ?? null,
-					task: (entry as any).task ?? (entry as any).stretch ?? '',
-					subtaskNumber:
-						typeof (entry as any).subtaskNumber === 'number'
-							? (entry as any).subtaskNumber
-							: Number((entry as any).holdNumber) || 0,
-					durationSeconds: Number((entry as any).durationSeconds) || 0,
-					timestamp: String((entry as any).timestamp ?? ''),
-					status:
-						(entry as any).status === 'skipped'
-							? 'skipped'
-							: (entry as any).status === 'in-progress'
-								? 'in-progress'
-								: (entry as any).status === 'scheduled'
-									? 'scheduled'
-									: 'done',
-					occurrenceDate:
-						typeof (entry as any).occurrenceDate === 'string'
-							? (entry as any).occurrenceDate
-							: String((entry as any).timestamp ?? '').slice(0, 10)
-				}))
-			: [];
+		const rows: StoredEntry[] = JSON.parse(await fs.readFile(JSON_FILE, 'utf8'));
+		return rows.map(normalize);
 	} catch (error) {
-		console.error('historyStore: JSON read failed', error);
-		return [];
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+		throw error;
 	}
 }
 
-async function writeHistoryJson(entries: HistoryEntry[]) {
-	try {
-		await fs.mkdir(FALLBACK_DATA_DIR, { recursive: true });
-		await fs.writeFile(JSON_FILE, JSON.stringify(entries, null, 2), 'utf8');
-	} catch (error) {
-		console.error('historyStore: JSON write failed', error);
-	}
+function readRows(db: Db, ids?: Map<HistoryEntry, number>) {
+	return (db.prepare(`SELECT rowid, ${fields} FROM history ORDER BY julianday(timestamp) DESC, rowid DESC`).all() as (StoredEntry & { rowid: number })[]).map(row => {
+		const entry = normalize(row);
+		ids?.set(entry, row.rowid);
+		return entry;
+	});
 }
 
 export async function readHistory(): Promise<HistoryEntry[]> {
-	if (!Database) {
-		return readHistoryJson();
-	}
-
-	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
-		const rows = db
-			.prepare(
-				`SELECT taskId, task, subtaskNumber, durationSeconds, timestamp, occurrenceDate, status FROM history ORDER BY datetime(timestamp) DESC`
-			)
-			.all();
-		db.close();
-		return (rows as any[]).map((row) => ({
-			...row,
-			status:
-				row.status === 'skipped'
-					? 'skipped'
-					: row.status === 'in-progress'
-						? 'in-progress'
-						: row.status === 'scheduled'
-							? 'scheduled'
-							: 'done',
-			occurrenceDate:
-				typeof row.occurrenceDate === 'string' && row.occurrenceDate
-					? row.occurrenceDate
-					: String(row.timestamp ?? '').slice(0, 10)
-		})) as HistoryEntry[];
-	} catch (error) {
-		console.error('historyStore: failed to read history', error);
-		return readHistoryJson();
-	}
+	const db = await openDb();
+	if (!db) return readJson();
+	try { return readRows(db); }
+	finally { db.close(); }
 }
 
-export async function appendHistory(entries: HistoryEntry[]): Promise<void> {
-	const normalized = entries.map<HistoryEntry>((entry) => ({
-		...entry,
-		status:
-			entry.status === 'skipped'
-				? 'skipped'
-				: entry.status === 'in-progress'
-					? 'in-progress'
-					: entry.status === 'scheduled'
-						? 'scheduled'
-						: 'done',
-		occurrenceDate: entry.occurrenceDate ?? entry.timestamp.slice(0, 10)
-	}));
+let pendingJsonWrite: Promise<void> = Promise.resolve();
+type Edit = (entries: HistoryEntry[]) => HistoryEntry[];
 
-	if (!Database) {
-		const current = await readHistoryJson();
-		await writeHistoryJson([...normalized, ...current]);
-		return;
-	}
-
-	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
-		const insert = db.prepare(
-			`INSERT INTO history (taskId, task, subtaskNumber, durationSeconds, timestamp, occurrenceDate, status) VALUES (@taskId, @task, @subtaskNumber, @durationSeconds, @timestamp, @occurrenceDate, @status)`
-		);
-
-		const transaction = db.transaction((toInsert: HistoryEntry[]) => {
-			for (const entry of toInsert) {
-				insert.run(entry);
+// Each edit sees committed history. Only inserted or removed objects touch SQLite.
+export async function updateHistory(edit: Edit): Promise<HistoryEntry[]> {
+	const db = await openDb();
+	if (!db) {
+		const result = pendingJsonWrite.then(async () => {
+			const before = await readJson();
+			const after = edit(before);
+			if (after.length !== before.length || after.some((entry, i) => entry !== before[i])) {
+				await fs.mkdir(FALLBACK_DATA_DIR, { recursive: true });
+				await fs.writeFile(JSON_FILE + '.tmp', JSON.stringify(after), 'utf8');
+				await fs.rename(JSON_FILE + '.tmp', JSON_FILE);
 			}
+			return after;
 		});
-
-		transaction(normalized);
-		db.close();
-	} catch (error) {
-		console.error('historyStore: failed to append history', error);
+		pendingJsonWrite = result.then(() => {}, () => {});
+		return result;
 	}
-}
-
-export async function replaceHistory(entries: HistoryEntry[]): Promise<void> {
-	const normalized = entries.map<HistoryEntry>((entry) => ({
-		...entry,
-		status:
-			entry.status === 'skipped'
-				? 'skipped'
-				: entry.status === 'in-progress'
-					? 'in-progress'
-					: entry.status === 'scheduled'
-						? 'scheduled'
-						: 'done',
-		occurrenceDate: entry.occurrenceDate ?? entry.timestamp.slice(0, 10)
-	}));
-
-	if (!Database) {
-		await writeHistoryJson(normalized);
-		return;
-	}
-
 	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
-		const insert = db.prepare(
-			`INSERT INTO history (taskId, task, subtaskNumber, durationSeconds, timestamp, occurrenceDate, status) VALUES (@taskId, @task, @subtaskNumber, @durationSeconds, @timestamp, @occurrenceDate, @status)`
-		);
-
-		const transaction = db.transaction((toInsert: HistoryEntry[]) => {
-			db.prepare(`DELETE FROM history`).run();
-			for (const entry of toInsert) {
-				insert.run(entry);
+		return db.transaction(() => {
+			const rowids = new Map<HistoryEntry, number>();
+			const before = readRows(db, rowids);
+			const after = edit(before);
+			const previous = new Set(before);
+			const retained = new Set(after);
+			const remove = db.prepare('DELETE FROM history WHERE rowid = ?');
+			for (const entry of before) {
+				if (!retained.has(entry)) remove.run(rowids.get(entry));
 			}
-		});
-
-		transaction(normalized);
-		db.close();
-	} catch (error) {
-		console.error('historyStore: failed to replace history', error);
-	}
+			const insert = db.prepare(`INSERT INTO history (${fields})
+				VALUES (@taskId, @task, @subtaskNumber, @durationSeconds, @timestamp, @occurrenceDate, @status, @recordedAt, @isExtra)`);
+			for (const entry of after) {
+				if (!previous.has(entry)) insert.run({ ...normalize(entry), isExtra: entry.isExtra ? 1 : 0 });
+			}
+			return after;
+		}).immediate();
+	} finally { db.close(); }
 }
 
-export async function deleteTodayEntry({
-	taskId,
-	task,
-	subtaskNumber,
-	timestamp
-	}: {
-	taskId?: string | null;
-	task: string;
-	subtaskNumber: number;
-	timestamp: string;
-}): Promise<number> {
-	if (!Database) {
-		const all = await readHistoryJson();
-		const filtered = all.filter(
-			(entry) =>
-				!(
-					entry.task === task &&
-					entry.subtaskNumber === subtaskNumber &&
-					entry.timestamp === timestamp &&
-					(taskId ? entry.taskId === taskId : entry.taskId == null)
-				)
-		);
-		await writeHistoryJson(filtered);
-		return all.length - filtered.length;
-	}
+export const appendHistory = (entries: HistoryEntry[]) =>
+	updateHistory(history => [...entries.map(normalize), ...history]);
 
-	try {
-		const paths = await ensureDbFile();
-		const db = initDb(paths.dbFile);
+export const replaceHistory = (entries: HistoryEntry[]) => updateHistory(() => entries.map(normalize));
 
-		const sql =
-			taskId !== undefined && taskId !== null
-				? `DELETE FROM history WHERE taskId = ? AND task = ? AND subtaskNumber = ? AND timestamp = ?`
-				: `DELETE FROM history WHERE taskId IS NULL AND task = ? AND subtaskNumber = ? AND timestamp = ?`;
-		const stmt = db.prepare(sql);
-		const result =
-			taskId !== undefined && taskId !== null
-				? stmt.run(taskId, task, subtaskNumber, timestamp)
-				: stmt.run(task, subtaskNumber, timestamp);
-		db.close();
+export class HistoryConflict extends Error {}
 
-		return result.changes ?? 0;
-	} catch (error) {
-		console.error('historyStore: failed to delete entry', error);
-		return 0;
-	}
+// A timer and its completion belong to one subtask on one calendar day.
+export function saveAction(entry: HistoryEntry, previousTimestamp: string | null) {
+	return updateHistory(history => {
+		entry = normalize(entry);
+		const sameSlot = (h: HistoryEntry) => entryDay(h) === entryDay(entry) &&
+			h.subtaskNumber === entry.subtaskNumber && h.task === entry.task &&
+			(h.taskId === entry.taskId || (!h.taskId && h.timestamp === previousTimestamp));
+		const slot = history.filter(sameSlot);
+		const duplicate = slot.some(h => h.status === entry.status && Boolean(h.isExtra) === Boolean(entry.isExtra) &&
+			(h.recordedAt ?? h.timestamp) === (entry.recordedAt ?? entry.timestamp));
+		if (duplicate) return history;
+		const current = slot.find(h => !h.isExtra && h.status !== 'scheduled');
+		if (!entry.isExtra && (current?.timestamp ?? null) !== previousTimestamp) throw new HistoryConflict();
+		const retained = entry.isExtra ? history : history.filter(h =>
+			!(sameSlot(h) && !h.isExtra && (h === current || h.status === 'scheduled')));
+		// The legacy primary key includes the credited timestamp. Keep simultaneous
+		// entries distinct and preserve the original recording time at full precision.
+		const taken = new Set(retained.filter(h => h.taskId === entry.taskId && h.task === entry.task &&
+			h.subtaskNumber === entry.subtaskNumber).map(h => h.timestamp));
+		if (taken.has(entry.timestamp)) {
+			entry.recordedAt ??= entry.timestamp;
+			while (taken.has(entry.timestamp)) entry.timestamp = new Date(Date.parse(entry.timestamp) + 1).toISOString();
+		}
+		return [entry, ...retained];
+	});
 }
 
-export function getHistoryBackendStatus() {
-	return {
-		sqliteAvailable: Boolean(Database),
-		sqliteLoadError
-	};
-}
+export function getHistoryBackendStatus() { return { sqliteAvailable, sqliteLoadError }; }

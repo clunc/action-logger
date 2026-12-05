@@ -39,7 +39,7 @@ const mockTodayString = (() => {
 
 export const now = () => {
 	if (mockTodayString) {
-		const base = new Date(`${mockTodayString}T00:00:00Z`);
+		const base = new Date(`${mockTodayString}T00:00:00`);
 		if (!Number.isNaN(base.getTime())) {
 			const realNow = new Date();
 			base.setHours(realNow.getHours(), realNow.getMinutes(), realNow.getSeconds(), realNow.getMilliseconds());
@@ -57,3 +57,27 @@ export const toDateString = (date: Date) => {
 
 export const todayIsoString = () => toDateString(now());
 export const todayDisplayString = () => now().toDateString();
+
+export function shiftDay(day: string, offset: number) {
+	const date = new Date(`${day}T12:00:00`);
+	date.setDate(date.getDate() + offset);
+	return toDateString(date);
+}
+
+export function loggingDay(requested: string | null, today: string) {
+	return requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) && requested <= today &&
+		toDateString(new Date(`${requested}T12:00:00`)) === requested ? requested : today;
+}
+
+export function entryDay(entry: { occurrenceDate?: string; timestamp: string }) {
+	return entry.occurrenceDate || toDateString(new Date(entry.timestamp));
+}
+
+export function entryTimes(day: string, instant = now()) {
+	const actual = instant.toISOString();
+	if (day === toDateString(instant)) return { occurrenceDate: day, timestamp: actual };
+	const credited = new Date(instant);
+	const [year, month, date] = day.split('-').map(Number);
+	credited.setFullYear(year, month - 1, date);
+	return { occurrenceDate: day, timestamp: credited.toISOString(), recordedAt: actual };
+}

@@ -78,7 +78,7 @@
 						>
 							<span class="btn-icon">{subtask.status === 'done' ? '✕' : '✓'}</span>
 						</button>
-						{#if showSkip}
+						{#if showSkip || subtask.status === 'skipped'}
 							<button
 								class={`skip-btn ${subtask.status === 'skipped' ? 'on' : ''}`}
 								type="button"

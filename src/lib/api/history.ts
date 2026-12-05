@@ -13,6 +13,16 @@ export async function fetchHistory(): Promise<HistoryEntry[]> {
 	return Array.isArray(data.history) ? data.history : [];
 }
 
+export async function saveActionEntry(entry: HistoryEntry, previousTimestamp: string | null): Promise<HistoryEntry[]> {
+	const res = await fetch(HISTORY_ENDPOINT, {
+		method: 'PATCH',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ entry, previousTimestamp })
+	});
+	if (!res.ok) throw new Error(res.status === 409 ? 'Action changed in another session. Review it and try again.' : 'Could not save action.');
+	return (await res.json()).history;
+}
+
 export async function appendHistory(entries: HistoryEntry[]): Promise<void> {
 	const res = await fetch(HISTORY_ENDPOINT, {
 		method: 'POST',
@@ -26,7 +36,7 @@ export async function appendHistory(entries: HistoryEntry[]): Promise<void> {
 }
 
 export async function deleteHistoryEntry(entry: {
-	taskId?: string;
+	taskId?: string | null;
 	task: string;
 	subtaskNumber: number;
 	timestamp: string;

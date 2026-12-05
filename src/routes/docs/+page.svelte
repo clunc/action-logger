@@ -7,6 +7,11 @@
 
 	let errorMessage = '';
 
+	type SwaggerBundle = {
+		(options: Record<string, unknown>): unknown;
+		presets: { apis: unknown };
+	};
+
 	const loadSwaggerUi = () =>
 		new Promise<void>((resolve, reject) => {
 			if (document.getElementById('swagger-ui-bundle')) {
@@ -24,7 +29,7 @@
 	onMount(async () => {
 		try {
 			await loadSwaggerUi();
-			const swaggerUi = (window as unknown as { SwaggerUIBundle?: (options: any) => void })
+			const swaggerUi = (window as unknown as { SwaggerUIBundle?: SwaggerBundle })
 				.SwaggerUIBundle;
 			if (typeof swaggerUi !== 'function') {
 				errorMessage = 'Swagger UI failed to initialize.';

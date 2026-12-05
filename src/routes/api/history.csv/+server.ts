@@ -2,13 +2,15 @@ import { text } from '@sveltejs/kit';
 import { readHistory } from '$lib/server/historyStore';
 import type { RequestHandler } from './$types';
 
-function toCsv(rows: { task: string; subtaskNumber: number; durationSeconds: number; timestamp: string }[]) {
-	const header = 'task,subtaskNumber,durationSeconds,timestamp';
-	const lines = rows.map((row) =>
-		[row.task, row.subtaskNumber.toString(), row.durationSeconds.toString(), row.timestamp].join(',')
-	);
+import type { HistoryEntry } from '$lib/types';
 
-	return [header, ...lines].join('\n');
+function toCsv(rows: HistoryEntry[]) {
+	const columns = ['task', 'subtaskNumber', 'durationSeconds', 'timestamp', 'occurrenceDate', 'recordedAt', 'isExtra'] as const;
+	const escape = (value: unknown) => {
+		const field = String(value ?? '');
+		return /[",\r\n]/.test(field) ? '"' + field.replaceAll('"', '""') + '"' : field;
+	};
+	return [columns.join(','), ...rows.map(row => columns.map(key => escape(row[key])).join(','))].join('\n');
 }
 
 export const GET: RequestHandler = async () => {

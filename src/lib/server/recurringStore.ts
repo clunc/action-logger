@@ -219,7 +219,7 @@ export async function listRecurringTasks(): Promise<RecurringTask[]> {
 				priority: row.priority ?? undefined,
 				context: row.context ?? undefined,
 				notes: row.notes ?? undefined,
-				created_at: row.created_at
+				created_at: row.created_at.includes('T') ? row.created_at : row.created_at.replace(' ', 'T') + 'Z'
 			} as RecurringTask;
 		});
 	} catch (error) {
@@ -297,7 +297,7 @@ export async function createRecurringTask(input: Partial<RecurringTaskTemplate>)
 			priority: row.priority ?? undefined,
 			context: row.context ?? undefined,
 			notes: row.notes ?? undefined,
-			created_at: row.created_at
+			created_at: row.created_at.includes('T') ? row.created_at : row.created_at.replace(' ', 'T') + 'Z'
 		} as RecurringTask;
 	} catch (error) {
 		console.error('recurringStore: failed to create recurring task', error);

@@ -1,7 +1,7 @@
-import { now } from '$lib/date';
+import { now, toDateString } from '$lib/date';
 import { isRecurrenceActiveOnDate } from '$lib/recurrence';
 import type { HistoryEntry, TaskTemplate } from '$lib/types';
-import { appendHistory, readHistory, replaceHistory } from '$lib/server/historyStore';
+import { updateHistory } from '$lib/server/historyStore';
 import { listOneOffs } from '$lib/server/oneOffStore';
 import { listRecurringTasks } from '$lib/server/recurringStore';
 import { loadTaskTemplate } from '$lib/server/taskConfig';
@@ -28,13 +28,14 @@ const hasNonScheduledOnDate = (
 		(h) =>
 			matchesSubtask(h, taskId, taskName, subtaskNumber) &&
 			occurrenceFor(h) === targetDate &&
-			h.status !== 'scheduled'
+			!h.isExtra && h.status !== 'scheduled'
 	);
 
-const pickIds = (tasks: TaskTemplate[]) => {
+export const pickIds = (tasks: TaskTemplate[]) => {
 	const idSet = new Set<string>();
-	const pickId = (item: TaskTemplate, idx: number) => {
-		const base = (item.id ?? slugify(item.name)) || `task-${idx + 1}`;
+	const pickId = (item: TaskTemplate) => {
+		const slug = slugify(item.name);
+		const base = item.id ?? (/^(oneoff|recurring)-\d+$/.test(slug) ? `task-${slug}` : slug);
 		let candidate = base;
 		let counter = 2;
 		while (idSet.has(candidate)) {
@@ -44,11 +45,11 @@ const pickIds = (tasks: TaskTemplate[]) => {
 		return candidate;
 	};
 
-	return tasks.map((item, idx) => ({ ...item, id: pickId(item, idx) }));
+	return tasks.map(item => ({ ...item, id: pickId(item) }));
 };
 
 export const getDueTasksForDate = async (targetDate: Date) => {
-	const todayIso = targetDate.toISOString().slice(0, 10);
+	const todayIso = toDateString(targetDate);
 	const [template, recurring, oneOffs] = await Promise.all([
 		loadTaskTemplate().then((r) => r.template),
 		listRecurringTasks(),
@@ -91,65 +92,61 @@ export const getDueTasksForDate = async (targetDate: Date) => {
 		dueDate: task.scheduled_for
 	}));
 
-	const todayOnly = [...template, ...recurringTemplates, ...oneOffTemplates].filter(includeToday);
-	return pickIds(todayOnly);
+	const todayOnly = pickIds([...template, ...recurringTemplates, ...oneOffTemplates]).filter(includeToday);
+	return todayOnly;
 };
 
 export async function seedScheduledHistory(options?: {
 	targetDate?: Date;
-	history?: HistoryEntry[];
 	tasks?: TaskTemplate[];
 }): Promise<HistoryEntry[]> {
 	const target = options?.targetDate ?? now();
-	const targetIso = target.toISOString().slice(0, 10);
-	const history = options?.history ?? (await readHistory());
+	const targetIso = toDateString(target);
 	const tasks = options?.tasks ?? (await getDueTasksForDate(target));
 
-	let reconciled = [...history];
+	return updateHistory((history) => {
+		let reconciled = [...history];
 
-	// Ensure scheduled rows exist for every due subtask for the target date.
-	for (const task of tasks) {
-		const totalSubtasks = Math.max(1, task.subtaskLabels?.length ?? 1);
-		for (let i = 1; i <= totalSubtasks; i++) {
-			const already = reconciled.some(
-				(h) => matchesSubtask(h, task.id, task.name, i) && occurrenceFor(h) === targetIso
-			);
-			if (!already) {
-				reconciled = [
-					{
-						taskId: task.id,
-						task: task.name,
-						subtaskNumber: i,
-						durationSeconds: 0,
-						timestamp: `${targetIso}T00:00:00.000Z`,
-						status: 'scheduled',
-						occurrenceDate: targetIso
-					},
-					...reconciled
-				];
+		// Ensure scheduled rows exist for every due subtask for the target date.
+		for (const task of tasks) {
+			if (task.isOneOff && history.some(h => h.taskId === task.id && !h.isExtra &&
+				occurrenceFor(h) < targetIso && (h.status === 'done' || h.status === 'skipped'))) continue;
+			const totalSubtasks = Math.max(1, task.subtaskLabels?.length ?? 1);
+			for (let i = 1; i <= totalSubtasks; i++) {
+				const already = reconciled.some(
+					(h) => !h.isExtra && matchesSubtask(h, task.id, task.name, i) && occurrenceFor(h) === targetIso
+				);
+				if (!already) {
+					reconciled = [
+						{
+							taskId: task.id,
+							task: task.name,
+							subtaskNumber: i,
+							durationSeconds: 0,
+							timestamp: `${targetIso}T00:00:00.000Z`,
+							status: 'scheduled',
+							occurrenceDate: targetIso
+						},
+						...reconciled
+					];
+				}
 			}
 		}
-	}
 
-	// Drop scheduled rows where a real status exists for the same day/subtask.
-	reconciled = reconciled.filter(
-		(entry) =>
-			entry.status !== 'scheduled' ||
-			!hasNonScheduledOnDate(
-				occurrenceFor(entry),
-				entry.taskId ?? undefined,
-				entry.task,
-				entry.subtaskNumber,
-				reconciled
-			)
-	);
-
-	if (reconciled.length !== history.length || JSON.stringify(reconciled) !== JSON.stringify(history)) {
-		await replaceHistory(reconciled);
+		// Drop scheduled rows where a real status exists for the same day/subtask.
+		reconciled = reconciled.filter(
+			(entry) =>
+				entry.status !== 'scheduled' || occurrenceFor(entry) !== targetIso ||
+				!hasNonScheduledOnDate(
+					occurrenceFor(entry),
+					entry.taskId ?? undefined,
+					entry.task,
+					entry.subtaskNumber,
+					reconciled
+				)
+		);
 		return reconciled;
-	}
-
-	return history;
+	});
 }
 
 let seedingStarted = false;

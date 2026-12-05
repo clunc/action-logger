@@ -242,6 +242,19 @@ export const openApiSpec = {
 			}
 		},
 		'/api/history': {
+			patch: {
+				summary: 'Log an action or an extra occurrence on a selected day',
+				requestBody: { required: true, content: { 'application/json': { schema: {
+					type: 'object', required: ['entry', 'previousTimestamp'], properties: {
+						entry: { $ref: '#/components/schemas/HistoryEntry' },
+						previousTimestamp: { type: 'string', nullable: true, description: 'Timestamp of the status being replaced, or null for a new entry.' }
+					}
+				} } } },
+				responses: {
+					'200': { description: 'Updated history' },
+					'400': { description: 'Invalid entry' }, '409': { description: 'The previous status changed' }
+				}
+			},
 			get: {
 				summary: 'Fetch history entries',
 				responses: {
@@ -555,7 +568,9 @@ export const openApiSpec = {
 					task: { type: 'string' },
 					subtaskNumber: { type: 'integer' },
 					durationSeconds: { type: 'integer', minimum: 0 },
-					timestamp: { type: 'string', format: 'date-time' },
+					timestamp: { type: 'string', format: 'date-time', description: 'Time credited to the logging day.' },
+					recordedAt: { type: 'string', format: 'date-time', nullable: true, description: 'Actual entry time for late or extra actions.' },
+					isExtra: { type: 'boolean' },
 					status: { type: 'string', enum: ['done', 'skipped', 'in-progress', 'scheduled'] },
 					occurrenceDate: { type: 'string', format: 'date' }
 				}
