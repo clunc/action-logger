@@ -43,6 +43,7 @@
 	});
 </script>
 
+<platform-theme-switch></platform-theme-switch>
 <div class="swagger-wrap">
 	{#if errorMessage}
 		<p>{errorMessage}</p>
@@ -52,6 +53,7 @@
 </div>
 
 <style>
+	:global(html[data-platform-theme="dark"]) .swagger-wrap { filter: invert(.9) hue-rotate(180deg); color-scheme: light; }
 	.swagger-wrap {
 		min-height: 100vh;
 		background: #f7f7f2;

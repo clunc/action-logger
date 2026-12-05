@@ -49,7 +49,7 @@ export let subtask: SubtaskEntry;
 		align-items: center;
 		gap: 10px;
 		padding: 10px 8px;
-		border-bottom: 1px solid #f0f0f0;
+		border-bottom: 1px solid light-dark(#f0f0f0, #1c2027);
 	}
 
 	.set-row:last-child {
@@ -58,15 +58,15 @@ export let subtask: SubtaskEntry;
 
 	.set-number {
 		font-weight: 700;
-		color: #233143;
+		color: light-dark(#233143, #9daec4);
 		font-size: 15px;
 		letter-spacing: 0.02em;
 		flex: 1;
 	}
 
 	.log-btn {
-		background: #007aff;
-		color: white;
+		background: light-dark(#007aff, #1563b9);
+		color: light-dark(white, #1a1e23);
 		border: none;
 		padding: 0 14px;
 		min-width: 64px;
@@ -84,23 +84,23 @@ export let subtask: SubtaskEntry;
 	}
 
 	.log-btn:active {
-		background: #0051d5;
+		background: light-dark(#0051d5, #1862da);
 		transform: translateY(1px);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 	}
 
 	.log-btn.undo-btn {
-		background: #ff3b30;
+		background: light-dark(#ff3b30, #961811);
 		box-shadow: 0 2px 4px rgba(0, 0, 0, 0.12);
 	}
 
 	.log-btn.undo-btn:active {
-		background: #d32f2f;
+		background: light-dark(#d32f2f, #9a3131);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 	}
 
 	.log-btn:disabled {
-		background: #c8cdd6;
+		background: light-dark(#c8cdd6, #282d37);
 		cursor: not-allowed;
 		box-shadow: none;
 	}
