@@ -3,6 +3,7 @@
 </svelte:head>
 
 <script lang="ts">
+	import '$lib/swagger-dark.css';
 	import { onMount } from 'svelte';
 
 	let errorMessage = '';
@@ -58,7 +59,7 @@
 </div>
 
 <style>
-	:global(html[data-platform-theme="dark"]) .swagger-wrap { filter: invert(.9) hue-rotate(180deg); color-scheme: light; }
+	:global(html[data-platform-theme="dark"]) .swagger-wrap { background: var(--night-page); }
 	.swagger-wrap {
 		min-height: 100vh;
 		background: #f7f7f2;

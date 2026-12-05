@@ -57,11 +57,11 @@ const formatEntryLabel = (entry: HistoryEntry) => {
 		font-size: 18px;
 		font-weight: 600;
 		margin-bottom: 15px;
-		color: light-dark(#333, #a4aebd);
+		color: light-dark(#333, var(--night-text));
 	}
 
 	.history-card {
-		background: light-dark(white, #1a1e23);
+		background: light-dark(white, var(--night-surface));
 		border-radius: 12px;
 		margin-bottom: 10px;
 		padding: 15px 16px;
@@ -78,17 +78,17 @@ const formatEntryLabel = (entry: HistoryEntry) => {
 
 	.history-exercise {
 		font-weight: 600;
-		color: light-dark(#333, #a4aebd);
+		color: light-dark(#333, var(--night-text));
 	}
 
 	.history-date {
 		font-size: 13px;
-		color: light-dark(#999, #45505f);
+		color: light-dark(#999, var(--night-muted));
 	}
 
 	.history-set {
 		font-size: 14px;
-		color: light-dark(#666, #697991);
+		color: light-dark(#666, var(--night-muted));
 		padding: 4px 0;
 	}
 

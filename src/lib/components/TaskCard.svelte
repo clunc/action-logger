@@ -100,29 +100,29 @@
 
 <style>
 	.card {
-		background: light-dark(white, #1a1e23);
+		background: light-dark(white, var(--night-surface));
 		border-radius: 12px;
 		margin-bottom: 15px;
 		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 		overflow: hidden;
-		border: 1px solid light-dark(#eef1f6, #191f29);
+		border: 1px solid light-dark(#eef1f6, var(--night-line));
 	}
 
 	.card.picked {
-		background: light-dark(#ecfdf3, #0b351d);
-		border-color: light-dark(#bbf7d0, #104522);
+		background: light-dark(#ecfdf3, var(--night-green-tint));
+		border-color: light-dark(#bbf7d0, var(--night-green-line));
 		box-shadow: 0 4px 14px rgba(16, 185, 129, 0.18);
 	}
 
 	.card.in-progress {
-		background: light-dark(#fffbeb, #3a3006);
-		border-color: light-dark(#fef3c7, #443809);
+		background: light-dark(#fffbeb, var(--night-amber-tint));
+		border-color: light-dark(#fef3c7, var(--night-amber-line));
 		box-shadow: 0 4px 14px rgba(234, 179, 8, 0.18);
 	}
 
 	.card-header {
 		padding: 14px 16px;
-		border-bottom: 1px solid light-dark(#f3f4f6, #1b1f25);
+		border-bottom: 1px solid light-dark(#f3f4f6, var(--night-line));
 		display: grid;
 		grid-template-columns: 1fr;
 		row-gap: 10px;
@@ -139,7 +139,7 @@
 		align-items: center;
 		font-size: 18px;
 		font-weight: 600;
-		color: light-dark(#172133, #adbad3);
+		color: light-dark(#172133, var(--night-text));
 	}
 
 	.recurrence-pill,
@@ -148,9 +148,9 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		background: light-dark(#f1f5f9, #16202a);
-		color: light-dark(#0f172a, #b5c1de);
-		border: 1px solid light-dark(#e2e8f0, #1b222d);
+		background: light-dark(#f1f5f9, var(--night-raised));
+		color: light-dark(#0f172a, var(--night-text));
+		border: 1px solid light-dark(#e2e8f0, var(--night-line));
 		border-radius: 999px;
 		padding: 6px 10px;
 		font-size: 12px;
@@ -158,15 +158,15 @@
 	}
 
 	.pillar-pill {
-		background: light-dark(#eef2ff, #061239);
-		border-color: light-dark(#c7d2fe, #091544);
-		color: light-dark(#4338ca, #3e3694);
+		background: light-dark(#eef2ff, var(--night-violet-tint));
+		border-color: light-dark(#c7d2fe, var(--night-violet-line));
+		color: light-dark(#4338ca, var(--night-violet));
 	}
 
 	.overdue-pill {
-		background: light-dark(#fef2f2, #350a0a);
-		border-color: light-dark(#fecdd3, #420910);
-		color: light-dark(#b91c1c, #c13232);
+		background: light-dark(#fef2f2, var(--night-rose-tint));
+		border-color: light-dark(#fecdd3, var(--night-rose-line));
+		color: light-dark(#b91c1c, var(--night-rose));
 	}
 
 	.pill-icon {
@@ -193,9 +193,9 @@
 		min-width: 42px;
 		height: 42px;
 		border-radius: 20px;
-		border: 1px solid light-dark(#bfdbfe, #092447);
-		background: light-dark(#eff6ff, #061d39);
-		color: light-dark(#0f172a, #b5c1de);
+		border: 1px solid light-dark(#bfdbfe, var(--night-blue-line));
+		background: light-dark(#eff6ff, var(--night-blue-tint));
+		color: light-dark(#0f172a, var(--night-text));
 		font-size: 18px;
 		font-weight: 800;
 		cursor: pointer;
@@ -209,39 +209,45 @@
 	}
 
 	.play-btn:hover:not(:disabled) {
-		background: light-dark(#dbeafe, #081f3d);
-		border-color: light-dark(#bfdbfe, #092447);
+		background: light-dark(#dbeafe, var(--night-blue-hover));
+		border-color: light-dark(#bfdbfe, var(--night-blue-line));
 	}
 
 	.play-btn:active:not(:disabled) {
 		transform: translateY(1px);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-		background: light-dark(#bfdbfe, #092447);
-		border-color: light-dark(#93c5fd, #0c315a);
+		background: light-dark(#bfdbfe, var(--night-blue-hover));
+		border-color: light-dark(#93c5fd, var(--night-blue-line));
 	}
 
 	.play-btn.active {
-		background: light-dark(#fff7ed, #3a2306);
-		border-color: light-dark(#fdba74, #6b3d0d);
-		color: light-dark(#9a3412, #d56944);
+		background: light-dark(#fff7ed, var(--night-amber-tint));
+		border-color: light-dark(#fdba74, var(--night-amber-line));
+		color: light-dark(#9a3412, var(--night-amber));
 		box-shadow: 0 2px 6px rgba(251, 191, 36, 0.22);
 	}
 
 	.play-btn:disabled {
-		background: light-dark(#e2e8f0, #1b222d);
-		border-color: light-dark(#cbd5e1, #222b35);
-		color: light-dark(#94a3b8, #3d4754);
+		background: light-dark(#e2e8f0, var(--night-raised));
+		border-color: light-dark(#cbd5e1, var(--night-control-line));
+		color: light-dark(#94a3b8, var(--night-muted));
 		cursor: not-allowed;
 		box-shadow: none;
+	}
+
+	:global(html[data-platform-theme="dark"]) .play-btn.active:disabled {
+		background: var(--night-amber-tint);
+		border-color: var(--night-amber-line);
+		color: var(--night-amber);
 	}
 
 	.check-btn {
 		min-width: 42px;
 		height: 42px;
 		border-radius: 20px;
-		border: 1px solid light-dark(#c7eed8, #183b27);
-		background: light-dark(#e9f9ef, #12301d);
-		color: light-dark(#0f172a, #b5c1de);
+		border: 1px solid light-dark(#c7eed8, var(--night-green-line));
+		background: light-dark(#e9f9ef, var(--night-green-tint));
+		color: light-dark(#0f172a, var(--night-text));
 		font-size: 18px;
 		font-weight: 800;
 		cursor: pointer;
@@ -255,60 +261,60 @@
 	}
 
 	.check-btn:hover {
-		background: light-dark(#d9f3e6, #163425);
-		border-color: light-dark(#b3e6cc, #1d4430);
+		background: light-dark(#d9f3e6, var(--night-green-hover));
+		border-color: light-dark(#b3e6cc, var(--night-green-line));
 	}
 
 	.check-btn:active {
 		transform: translateY(1px);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-		background: light-dark(#b7e7d0, #1c4230);
-		border-color: light-dark(#86d9b1, #275e43);
+		background: light-dark(#b7e7d0, var(--night-green-hover));
+		border-color: light-dark(#86d9b1, var(--night-green-line));
 	}
 
 	.check-btn.done {
-		background: light-dark(#fecdd3, #420910);
-		border-color: light-dark(#fca5a5, #510c0c);
-		color: light-dark(#b91c1c, #c13232);
+		background: light-dark(#fecdd3, var(--night-rose-tint));
+		border-color: light-dark(#fca5a5, var(--night-rose-line));
+		color: light-dark(#b91c1c, var(--night-rose));
 	}
 
 	.check-btn.done:hover {
-		background: light-dark(#fca5a5, #510c0c);
-		border-color: light-dark(#ef4444, #891b1b);
-		color: light-dark(#7f1d1d, #ca5f5f);
+		background: light-dark(#fca5a5, var(--night-rose-hover));
+		border-color: light-dark(#ef4444, var(--night-rose-line));
+		color: light-dark(#7f1d1d, var(--night-rose));
 	}
 
 	.check-btn.done:active {
-		background: light-dark(#dc2626, #a02b2b);
-		border-color: light-dark(#b91c1c, #c13232);
-		color: light-dark(white, #1a1e23);
+		background: light-dark(#dc2626, var(--night-rose));
+		border-color: light-dark(#b91c1c, var(--night-rose-line));
+		color: light-dark(white, var(--night-ink));
 	}
 
 	.check-btn.progress {
-		background: light-dark(#d1fae5, #0d3d24);
-		border-color: light-dark(#a7f3d0, #134e33);
-		color: light-dark(#065f46, #7ae8c9);
+		background: light-dark(#d1fae5, var(--night-green-tint));
+		border-color: light-dark(#a7f3d0, var(--night-green-line));
+		color: light-dark(#065f46, var(--night-green));
 		box-shadow: 0 2px 6px rgba(16, 185, 129, 0.18);
 	}
 
 	.check-btn.progress:hover {
-		background: light-dark(#a7f3d0, #134e33);
-		border-color: light-dark(#6ee7b7, #1e6d4e);
-		color: light-dark(#064e3b, #8be9d1);
+		background: light-dark(#a7f3d0, var(--night-green-hover));
+		border-color: light-dark(#6ee7b7, var(--night-green-line));
+		color: light-dark(#064e3b, var(--night-green));
 	}
 
 	.check-btn.skipped {
-		background: light-dark(#e2e8f0, #1b222d);
-		border-color: light-dark(#cbd5e1, #222b35);
-		color: light-dark(#0f172a, #b5c1de);
+		background: light-dark(#e2e8f0, var(--night-raised));
+		border-color: light-dark(#cbd5e1, var(--night-control-line));
+		color: light-dark(#0f172a, var(--night-text));
 	}
 
 	.skip-btn {
 		height: 42px;
 		border-radius: 12px;
-		border: 1px dashed light-dark(#cbd5e1, #222b35);
-		background: light-dark(white, #1a1e23);
-		color: light-dark(#475569, #78879d);
+		border: 1px dashed light-dark(#cbd5e1, var(--night-control-line));
+		background: light-dark(white, var(--night-surface));
+		color: light-dark(#475569, var(--night-muted));
 		font-size: 13px;
 		font-weight: 700;
 		padding: 0 12px;
@@ -318,14 +324,14 @@
 	}
 
 	.skip-btn:hover {
-		border-color: light-dark(#94a3b8, #3d4754);
-		color: light-dark(#0f172a, #b5c1de);
+		border-color: light-dark(#94a3b8, var(--night-control-line));
+		color: light-dark(#0f172a, var(--night-text));
 	}
 
 	.skip-btn.on {
-		background: light-dark(#f8fafc, #151f29);
-		border-color: light-dark(#cbd5e1, #222b35);
-		color: light-dark(#0f172a, #b5c1de);
+		background: light-dark(#f8fafc, var(--night-inset));
+		border-color: light-dark(#cbd5e1, var(--night-control-line));
+		color: light-dark(#0f172a, var(--night-text));
 	}
 
 	.subtask-actions {
@@ -340,9 +346,9 @@
 		align-items: center;
 		gap: 6px;
 		border-radius: 999px;
-		border: 1px solid light-dark(#e2e8f0, #1b222d);
+		border: 1px solid light-dark(#e2e8f0, var(--night-line));
 		background: transparent;
-		color: light-dark(#475569, #78879d);
+		color: light-dark(#475569, var(--night-muted));
 		font-size: 12px;
 		font-weight: 700;
 		cursor: pointer;
@@ -350,13 +356,13 @@
 	}
 
 	.delete-pill:hover {
-		background: light-dark(#fff1f2, #39060a);
-		border-color: light-dark(#fecdd3, #420910);
-		color: light-dark(#b91c1c, #c13232);
+		background: light-dark(#fff1f2, var(--night-rose-tint));
+		border-color: light-dark(#fecdd3, var(--night-rose-line));
+		color: light-dark(#b91c1c, var(--night-rose));
 	}
 
 	.delete-pill:focus-visible {
-		outline: 2px solid light-dark(#fecdd3, #420910);
+		outline: 2px solid light-dark(#fecdd3, var(--night-rose));
 		outline-offset: 2px;
 	}
 </style>

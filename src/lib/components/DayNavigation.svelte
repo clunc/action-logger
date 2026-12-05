@@ -22,8 +22,8 @@
 	strong { text-align: center; font-size: 15px; flex: 1; }
 	button {
 		min-width: 44px; height: 44px; padding: 0 10px; font: inherit; font-size: 24px;
-		border: 1px solid light-dark(#cbd5e1, #222b35); border-radius: 10px; background: light-dark(white, #1a1e23); color: light-dark(#172133, #adbad3); cursor: pointer;
+		border: 1px solid light-dark(#cbd5e1, var(--night-control-line)); border-radius: 10px; background: light-dark(white, var(--night-surface)); color: light-dark(#172133, var(--night-text)); cursor: pointer;
 	}
 	.today { font-size: 14px; font-weight: 600; }
-	button:disabled { color: light-dark(#667085, #5e6981); background: light-dark(#f1f5f9, #16202a); cursor: default; }
+	button:disabled { color: light-dark(#667085, var(--night-muted)); background: light-dark(#f1f5f9, var(--night-raised)); cursor: default; }
 </style>
